@@ -1,0 +1,72 @@
+"""FastAPI application — HTTP interface for AmiBroker feed and technical-agent."""
+from __future__ import annotations
+
+import io
+from typing import List
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import PlainTextResponse
+
+from . import indicators as ind
+from .config import settings
+from .exporters.amibroker import FORMAT_DEF, bars_to_rows
+from .models import IndicatorSnapshot, OHLCVResponse
+from .service import get_service
+
+app = FastAPI(title=settings.api_title, version=settings.api_version)
+
+
+@app.get("/health")
+def health() -> dict:
+    return {"status": "ok", "providers": settings.provider_order,
+            "symbols": len(get_service().symbols())}
+
+
+@app.get("/v1/symbols")
+def symbols() -> dict:
+    syms = get_service().symbols()
+    return {"count": len(syms), "symbols": syms}
+
+
+@app.get("/v1/ohlcv/{symbol}", response_model=OHLCVResponse)
+def ohlcv(symbol: str, days: int = Query(40, ge=1, le=3650),
+          resolution: str = "D") -> OHLCVResponse:
+    bars, src = get_service().get_ohlcv(symbol, days=days, resolution=resolution)
+    if not bars:
+        raise HTTPException(status_code=404, detail=f"No data for {symbol}")
+    return OHLCVResponse(symbol=symbol.upper(), resolution=resolution,
+                         source=src, count=len(bars), bars=bars)
+
+
+@app.get("/v1/indicators/{symbol}", response_model=IndicatorSnapshot)
+def indicators(symbol: str, days: int = Query(400, ge=30, le=3650)) -> IndicatorSnapshot:
+    """Latest technical indicators — the endpoint the technical-agent consumes."""
+    bars, src = get_service().get_ohlcv(symbol, days=days)
+    if not bars:
+        raise HTTPException(status_code=404, detail=f"No data for {symbol}")
+    return ind.snapshot(symbol.upper(), src, bars)
+
+
+@app.get("/v1/export/amibroker", response_class=PlainTextResponse)
+def export_amibroker(symbols: str = Query("", description="CSV of tickers; empty = full universe"),
+                     days: int = Query(40, ge=1, le=3650)) -> PlainTextResponse:
+    """Return an AmiBroker-ready ASCII CSV (Ticker,Date,O,H,L,C,V)."""
+    svc = get_service()
+    syms: List[str] = ([s.strip().upper() for s in symbols.split(",") if s.strip()]
+                       or svc.symbols())
+    data = svc.get_many(syms, days=days)
+    buf = io.StringIO()
+    buf.write("Ticker,Date,Open,High,Low,Close,Volume\n")
+    rows = []
+    for sym, (bars, _src) in data.items():
+        if bars:
+            rows.extend(bars_to_rows(sym, bars, settings.price_multiplier))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    for r in rows:
+        buf.write(",".join(r) + "\n")
+    return PlainTextResponse(buf.getvalue(), media_type="text/csv")
+
+
+@app.get("/v1/export/amibroker.format", response_class=PlainTextResponse)
+def export_format() -> PlainTextResponse:
+    return PlainTextResponse(FORMAT_DEF, media_type="text/plain")

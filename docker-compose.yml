@@ -1,0 +1,11 @@
+services:
+  market-data:
+    build: .
+    image: market-data-service:latest
+    ports:
+      - "8000:8000"
+    environment:
+      MDS_PROVIDERS: "vndirect,ssi"
+      MDS_PRICE_MULTIPLIER: "1.0"
+      MDS_MAX_WORKERS: "8"
+    restart: unless-stopped

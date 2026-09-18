@@ -1,0 +1,87 @@
+# market-data-service
+
+Service dữ liệu thị trường chứng khoán Việt Nam từ **nguồn công khai, hợp pháp, không cần account/token**. Cung cấp OHLCV cho hai consumer:
+
+1. **AmiBroker** — xuất CSV chuẩn ASCII + nạp tự động qua OLE.
+2. **technical-agent** — HTTP API trả OHLCV + bộ chỉ báo kỹ thuật (RSI, MACD, Bollinger, ATR, SMA/EMA...).
+
+Deploy được ở bất kỳ đâu: chạy trực tiếp, qua `uvicorn`, hoặc Docker.
+
+## Nguồn dữ liệu (đã kiểm chứng chạy thật)
+| Provider | Endpoint | Auth | Vai trò |
+|---|---|---|---|
+| VNDirect dchart | `dchart-api.vndirect.com.vn/dchart/history` | Không | Chính |
+| SSI iBoard | `iboard-api.ssi.com.vn/statistics/charts/history` | Không | Dự phòng |
+
+Phủ được cổ phiếu, chỉ số (VNINDEX...), phái sinh (VN30F2M). TCBS public đã bị gỡ (404) nên không dùng.
+
+## Cấu trúc
+```
+src/market_data/
+  config.py            # cấu hình qua biến môi trường (MDS_*)
+  models.py            # Bar, OHLCVResponse, IndicatorSnapshot
+  providers/           # vndirect, ssi (+ base parser UDF, registry)
+  service.py           # fetch + fallback + batch song song
+  indicators.py        # chỉ báo kỹ thuật thuần Python
+  exporters/amibroker.py  # CSV + .format
+  api.py               # FastAPI app
+  cli.py               # lệnh mds-fetch
+scripts/
+  fetch_to_csv.py      # CLI chạy trực tiếp
+  import_amibroker.js  # nạp CSV vào AmiBroker qua OLE (Windows)
+  update_eod.bat       # gộp cho Task Scheduler
+symbols/all.txt        # universe mặc định (~1800 mã)
+tests/                 # unit test offline + smoke test live (MDS_LIVE=1)
+```
+
+## Cài đặt
+```bash
+python -m pip install -r requirements.txt
+```
+
+## Chạy API service
+```bash
+uvicorn market_data.api:app --host 0.0.0.0 --port 8000 --app-dir src
+# hoặc Docker:
+docker compose up --build
+```
+
+### Endpoints
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/health` | trạng thái + số provider/mã |
+| GET | `/v1/symbols` | universe hiện tại |
+| GET | `/v1/ohlcv/{symbol}?days=40&resolution=D` | OHLCV JSON |
+| GET | `/v1/indicators/{symbol}?days=260` | **snapshot chỉ báo cho technical-agent** |
+| GET | `/v1/export/amibroker?symbols=FPT,VNM&days=40` | CSV cho AmiBroker |
+| GET | `/v1/export/amibroker.format` | file định nghĩa import |
+
+Ví dụ technical-agent gọi:
+```bash
+curl "http://localhost:8000/v1/indicators/FPT?days=260"
+# -> {"symbol":"FPT","close":74.0,"rsi14":...,"macd":...,"sma200":...}
+```
+
+## Feed cho AmiBroker (không cần API service)
+```bash
+# 1) kéo -> CSV + .format vào export/
+python scripts/fetch_to_csv.py --days 40
+# 2) nạp vào AmiBroker (Windows, OLE)
+cscript //nologo scripts\import_amibroker.js "E:\Fireant_Database\AmiBroker"
+```
+Tự động hằng ngày: sửa `scripts/update_eod.bat` (đặt `DB_PATH`) rồi tạo task trong Windows Task Scheduler chạy ~15:15.
+
+## ⚠️ Đơn vị giá — kiểm tra trước khi nạp đè
+VNDirect trả giá theo **nghìn đồng** (FPT = 74.0). DB AmiBroker hiện có thể lưu khác (vd 74000).
+- So giá close gần nhất của một mã (vd FPT) giữa AmiBroker và CSV.
+- Nếu DB là `74000` còn CSV là `74.00` → chạy lại với `--multiplier 1000` (hoặc đặt `MDS_PRICE_MULTIPLIER=1000`).
+- **Backup DB trước lần import đầu.** `$OVERWRITE 1` nên chạy lại an toàn với ngày trùng.
+
+## Test
+```bash
+pytest -q                 # offline
+MDS_LIVE=1 pytest -q      # + smoke test gọi API thật
+```
+
+## Giấy phép
+MIT — xem [LICENSE](LICENSE).
