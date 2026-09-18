@@ -43,6 +43,7 @@ class IntradayProvider(Protocol):
 class SSIFastConnect:
     """SSI FastConnect Data. Auth bằng ConsumerID/Secret -> access token."""
     name = "ssi"
+    capabilities = frozenset({"intraday", "realtime"})
     AUTH = "https://fc-data.ssi.com.vn/api/v2/Market/AccessToken"
     INTRADAY = "https://fc-data.ssi.com.vn/api/v2/Market/IntradayOhlc"
 
@@ -103,6 +104,7 @@ class SSIFastConnect:
 class DNSEEntradeX:
     """DNSE EntradeX. Auth JWT (token sẵn, hoặc login user/pass)."""
     name = "dnse"
+    capabilities = frozenset({"intraday", "realtime"})
     LOGIN = "https://api.dnse.com.vn/auth-service/login"
     # EntradeX chart (UDF-style). VERIFY endpoint/host khi có tài khoản.
     CHART = "https://api.dnse.com.vn/chart-api/v2/ohlcs/stock"

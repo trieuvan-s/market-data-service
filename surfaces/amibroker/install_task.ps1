@@ -1,11 +1,11 @@
 <#
     install_task.ps1 - Đăng ký task "market-data-eod" vào Windows Task Scheduler.
-    Tự dò đường dẫn repo (thư mục cha của deploy\) và thay __REPO_DIR__ trong XML.
+    Tự dò đường dẫn repo (2 cấp trên surfaces\amibroker\) và thay __REPO_DIR__ trong XML.
 
     Dùng:
-        powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1
-        powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1 -Time 15:20
-        powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1 -Uninstall
+        powershell -ExecutionPolicy Bypass -File surfaces\amibroker\install_task.ps1
+        powershell -ExecutionPolicy Bypass -File surfaces\amibroker\install_task.ps1 -Time 15:20
+        powershell -ExecutionPolicy Bypass -File surfaces\amibroker\install_task.ps1 -Uninstall
 #>
 param(
     [string]$TaskName = "market-data-eod",
@@ -14,7 +14,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path.TrimEnd('\')
+$RepoDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path.TrimEnd('\')
 
 if ($Uninstall) {
     schtasks /Delete /TN $TaskName /F
@@ -23,7 +23,7 @@ if ($Uninstall) {
 }
 
 # Kiểm tra bat tồn tại
-$Bat = Join-Path $RepoDir "scripts\update_eod.bat"
+$Bat = Join-Path $RepoDir "surfaces\amibroker\update_eod.bat"
 if (-not (Test-Path $Bat)) { throw "Khong thay $Bat - chay dung trong repo?" }
 
 # Đọc template, thay placeholder, ghi ra file tạm

@@ -14,6 +14,7 @@ _RESMAP = {"D": "D", "1D": "D", "W": "W", "M": "M"}
 
 class VNDirectProvider:
     name = "vndirect"
+    capabilities = frozenset({"eod"})
     BASE = "https://dchart-api.vndirect.com.vn/dchart/history"
 
     def fetch(self, session: requests.Session, symbol: str, frm: int, to: int,

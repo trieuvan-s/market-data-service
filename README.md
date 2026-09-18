@@ -15,23 +15,26 @@ Deploy được ở bất kỳ đâu: chạy trực tiếp, qua `uvicorn`, hoặ
 
 Phủ được cổ phiếu, chỉ số (VNINDEX...), phái sinh (VN30F2M). TCBS public đã bị gỡ (404) nên không dùng.
 
-## Cấu trúc
+## Cấu trúc — CORE + SURFACES
+Một lõi dùng chung, ba bề mặt phân phối độc lập (xem [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 ```
-src/market_data/
-  config.py            # cấu hình qua biến môi trường (MDS_*)
-  models.py            # Bar, OHLCVResponse, IndicatorSnapshot
-  providers/           # vndirect, ssi (+ base parser UDF, registry)
-  service.py           # fetch + fallback + batch song song
-  indicators.py        # chỉ báo kỹ thuật thuần Python
+src/market_data/          # CORE (thư viện dùng chung cho cả 3 dự án)
+  config.py               # cấu hình qua biến môi trường (MDS_*)
+  models.py               # Bar, OHLCVResponse, IndicatorSnapshot
+  providers/              # eod: vndirect, ssi (+ parser UDF, registry)
+  realtime.py             # intraday/realtime: SSI FastConnect, DNSE (stub, cần key)
+  service.py              # fetch EOD + fallback + batch song song
+  indicators.py           # chỉ báo kỹ thuật thuần Python
+  router.py               # DataRouter: chọn nguồn theo intent
   exporters/amibroker.py  # CSV + .format
-  api.py               # FastAPI app
-  cli.py               # lệnh mds-fetch
-scripts/
-  fetch_to_csv.py      # CLI chạy trực tiếp
-  import_amibroker.js  # nạp CSV vào AmiBroker qua OLE (Windows)
-  update_eod.bat       # gộp cho Task Scheduler
-symbols/all.txt        # universe mặc định (~1800 mã)
-tests/                 # unit test offline + smoke test live (MDS_LIVE=1)
+  api.py                  # ASGI app (FastAPI)
+  cli.py / client.py      # lệnh mds-fetch / mds-indicators
+surfaces/                 # BỀ MẶT (mỗi consumer một entrypoint, chạy độc lập)
+  amibroker/              # dự án 3: fetch_to_csv.py, import_amibroker.js, .bat, task xml, install_task.ps1
+  api/serve.py            # dự án 1 (trợ lý): chạy API giá/chỉ báo
+  realtime/run_stream.py  # dự án 2 (bot): ví dụ subscribe realtime (stub)
+symbols/all.txt           # universe mặc định (~1800 mã)
+tests/                    # unit test offline + smoke test live (MDS_LIVE=1)
 ```
 
 ## Cài đặt
@@ -51,8 +54,9 @@ docker compose up --build
 |---|---|---|
 | GET | `/health` | trạng thái + số provider/mã |
 | GET | `/v1/symbols` | universe hiện tại |
+| GET | `/v1/data?symbol=FPT&intent=eod\|intraday\|realtime` | **một cửa theo intent** (router) |
 | GET | `/v1/ohlcv/{symbol}?days=40&resolution=D` | OHLCV JSON |
-| GET | `/v1/indicators/{symbol}?days=260` | **snapshot chỉ báo cho technical-agent** |
+| GET | `/v1/indicators/{symbol}?days=400` | **snapshot chỉ báo cho technical-agent** |
 | GET | `/v1/export/amibroker?symbols=FPT,VNM&days=40` | CSV cho AmiBroker |
 | GET | `/v1/export/amibroker.format` | file định nghĩa import |
 | GET | `/v1/intraday/{symbol}?resolution=1&days=1` | nến trong phiên — **cần API key** (503 nếu chưa cấu hình) |
@@ -69,20 +73,20 @@ curl "http://localhost:8000/v1/indicators/FPT?days=400"
 ## Feed cho AmiBroker (không cần API service)
 ```bash
 # 1) kéo -> CSV + .format vào export/
-python scripts/fetch_to_csv.py --days 40
+python surfaces/amibroker/fetch_to_csv.py --days 40
 # 2) nạp vào AmiBroker (Windows, OLE)
-cscript //nologo scripts\import_amibroker.js "E:\Fireant_Database\AmiBroker"
+cscript //nologo surfaces\amibroker\import_amibroker.js "E:\Fireant_Database\AmiBroker"
 ```
 ## Tự động hằng ngày & deploy máy khác (Task Scheduler)
 Không cần tạo task thủ công — dùng installer tự dò đường dẫn repo:
 ```powershell
 # cài (chạy T2-T6 lúc 15:15)
-powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1
-powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1 -Time 15:20
+powershell -ExecutionPolicy Bypass -File surfaces\amibroker\install_task.ps1
+powershell -ExecutionPolicy Bypass -File surfaces\amibroker\install_task.ps1 -Time 15:20
 # gỡ
-powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1 -Uninstall
+powershell -ExecutionPolicy Bypass -File surfaces\amibroker\install_task.ps1 -Uninstall
 ```
-`deploy/market-data-eod.xml` là template (chứa `__REPO_DIR__`); installer thay bằng đường dẫn thật rồi đăng ký. Nhớ đặt `DB_PATH` trong `scripts/update_eod.bat` trước.
+`surfaces/amibroker/market-data-eod.xml` là template (chứa `__REPO_DIR__`); installer thay bằng đường dẫn thật rồi đăng ký. Nhớ đặt `DB_PATH` trong `surfaces/amibroker/update_eod.bat` trước.
 
 ## Realtime / intraday (cần API key của bạn)
 Hạ tầng đã dựng sẵn cho **SSI FastConnect** và **DNSE EntradeX**. Điền key vào `.env`

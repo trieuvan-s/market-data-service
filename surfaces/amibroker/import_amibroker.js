@@ -10,7 +10,7 @@ var HERE = (function () {
   return p.substring(0, p.lastIndexOf("\\"));
 })();
 
-var EXPORT = HERE + "\\..\\export";
+var EXPORT = HERE + "\\..\\..\\export";
 var CSV    = EXPORT + "\\amibroker_import.csv";
 var FORMAT = EXPORT + "\\vnd.format";
 

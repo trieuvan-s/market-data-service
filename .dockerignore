@@ -10,5 +10,7 @@ export
 *.format
 .env
 tests
-scripts/*.bat
-scripts/*.js
+surfaces/amibroker/*.bat
+surfaces/amibroker/*.js
+surfaces/amibroker/*.ps1
+surfaces/amibroker/*.xml

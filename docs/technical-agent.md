@@ -2,6 +2,15 @@
 
 Tài liệu để một **agent phân tích kỹ thuật** lấy dữ liệu từ service này. Có 3 cách, chọn theo cách agent của bạn được xây.
 
+## Nguồn nào cho việc nào (quan trọng)
+| Việc | Gọi ở đâu |
+|---|---|
+| Giá EOD, chỉ báo kỹ thuật (SMA/EMA/RSI/MACD…) | **service này** — `/v1/indicators`, `/v1/ohlcv`, `/v1/data?intent=eod` |
+| Phân tích cơ bản (BCTC, chỉ số, định giá, rating, tin tức) | **TCBS MCP** — không qua service này |
+| Giá/nến realtime, intraday (bot) | `/v1/data?intent=intraday` (cần API key SSI/DNSE) |
+
+Worker không phải Claude (vd DeepSeek trong Hermes) lấy FA từ TCBS: xem [ARCHITECTURE.md](ARCHITECTURE.md) mục "Dự án 1" (cách A: Hermes MCP client; cách B: bridge MCP→REST).
+
 ## Cách 1 — Gọi HTTP trực tiếp (mọi ngôn ngữ)
 Service chạy tại `http://<host>:8000`. Agent gọi:
 

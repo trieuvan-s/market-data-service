@@ -14,17 +14,19 @@ from .config import settings
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
 from .models import IndicatorSnapshot, OHLCVResponse
 from .realtime import RealtimeNotConfigured, get_realtime_provider
+from .router import DataRouter
 from .service import get_service
+
+_router = DataRouter()
 
 app = FastAPI(title=settings.api_title, version=settings.api_version)
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "providers": settings.provider_order,
-            "symbols": len(get_service().symbols()),
-            "realtime_provider": settings.realtime_provider,
-            "realtime_ready": settings.realtime_configured()}
+    from .router import describe
+    return {"status": "ok", "symbols": len(get_service().symbols()),
+            "routing": describe()}
 
 
 @app.get("/v1/symbols")
@@ -75,6 +77,22 @@ def export_amibroker(symbols: str = Query("", description="CSV of tickers; empty
 @app.get("/v1/export/amibroker.format", response_class=PlainTextResponse)
 def export_format() -> PlainTextResponse:
     return PlainTextResponse(FORMAT_DEF, media_type="text/plain")
+
+
+@app.get("/v1/data", response_model=OHLCVResponse)
+def data(symbol: str, intent: str = Query("eod", description="eod | intraday | realtime"),
+         days: int = Query(40, ge=1, le=3650), resolution: str = "D") -> OHLCVResponse:
+    """Một cửa theo intent: eod (công khai) hoặc intraday/realtime (cần key)."""
+    try:
+        bars, src = _router.get(intent, symbol, days=days, resolution=resolution)
+    except RealtimeNotConfigured as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not bars:
+        raise HTTPException(status_code=404, detail=f"No data for {symbol} (intent={intent})")
+    return OHLCVResponse(symbol=symbol.upper(), resolution=resolution,
+                         source=src, count=len(bars), bars=bars)
 
 
 @app.get("/v1/intraday/{symbol}", response_model=OHLCVResponse)

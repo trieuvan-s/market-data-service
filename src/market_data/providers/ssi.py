@@ -13,6 +13,7 @@ _RESMAP = {"D": "1D", "1D": "1D", "W": "1W", "M": "1M"}
 
 class SSIProvider:
     name = "ssi"
+    capabilities = frozenset({"eod"})
     BASE = "https://iboard-api.ssi.com.vn/statistics/charts/history"
     EXTRA = {"Origin": "https://iboard.ssi.com.vn", "Referer": "https://iboard.ssi.com.vn/"}
 

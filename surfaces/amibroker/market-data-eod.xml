@@ -46,8 +46,8 @@
   <Actions Context="Author">
     <Exec>
       <Command>cmd.exe</Command>
-      <Arguments>/c "__REPO_DIR__\scripts\update_eod.bat"</Arguments>
-      <WorkingDirectory>__REPO_DIR__\scripts</WorkingDirectory>
+      <Arguments>/c "__REPO_DIR__\surfaces\amibroker\update_eod.bat"</Arguments>
+      <WorkingDirectory>__REPO_DIR__\surfaces\amibroker</WorkingDirectory>
     </Exec>
   </Actions>
 </Task>
