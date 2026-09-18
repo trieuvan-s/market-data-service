@@ -55,6 +55,9 @@ docker compose up --build
 | GET | `/v1/indicators/{symbol}?days=260` | **snapshot chỉ báo cho technical-agent** |
 | GET | `/v1/export/amibroker?symbols=FPT,VNM&days=40` | CSV cho AmiBroker |
 | GET | `/v1/export/amibroker.format` | file định nghĩa import |
+| GET | `/v1/intraday/{symbol}?resolution=1&days=1` | nến trong phiên — **cần API key** (503 nếu chưa cấu hình) |
+
+Tích hợp cho technical-agent (client Python, CLI, tool spec, prompt mẫu): xem [docs/technical-agent.md](docs/technical-agent.md).
 
 Ví dụ technical-agent gọi:
 ```bash
@@ -70,7 +73,22 @@ python scripts/fetch_to_csv.py --days 40
 # 2) nạp vào AmiBroker (Windows, OLE)
 cscript //nologo scripts\import_amibroker.js "E:\Fireant_Database\AmiBroker"
 ```
-Tự động hằng ngày: sửa `scripts/update_eod.bat` (đặt `DB_PATH`) rồi tạo task trong Windows Task Scheduler chạy ~15:15.
+## Tự động hằng ngày & deploy máy khác (Task Scheduler)
+Không cần tạo task thủ công — dùng installer tự dò đường dẫn repo:
+```powershell
+# cài (chạy T2-T6 lúc 15:15)
+powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1
+powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1 -Time 15:20
+# gỡ
+powershell -ExecutionPolicy Bypass -File deploy\install_task.ps1 -Uninstall
+```
+`deploy/market-data-eod.xml` là template (chứa `__REPO_DIR__`); installer thay bằng đường dẫn thật rồi đăng ký. Nhớ đặt `DB_PATH` trong `scripts/update_eod.bat` trước.
+
+## Realtime / intraday (cần API key của bạn)
+Hạ tầng đã dựng sẵn cho **SSI FastConnect** và **DNSE EntradeX**. Điền key vào `.env`
+(`MDS_SSI_CONSUMER_ID/SECRET` hoặc `MDS_DNSE_*`), chọn `MDS_REALTIME_PROVIDER`, khởi động lại
+→ endpoint `/v1/intraday/{symbol}` hoạt động. Chưa có key thì endpoint trả HTTP 503 kèm hướng dẫn.
+> Phần gọi API của SSI/DNSE đánh dấu `VERIFY` trong `src/market_data/realtime.py` — cần chạy xác minh lần đầu khi có key thật.
 
 ## ⚠️ Đơn vị giá — kiểm tra trước khi nạp đè
 VNDirect trả giá theo **nghìn đồng** (FPT = 74.0). DB AmiBroker hiện có thể lưu khác (vd 74000).

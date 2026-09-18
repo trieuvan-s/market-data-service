@@ -7,10 +7,13 @@ from typing import List
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
+import time
+
 from . import indicators as ind
 from .config import settings
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
 from .models import IndicatorSnapshot, OHLCVResponse
+from .realtime import RealtimeNotConfigured, get_realtime_provider
 from .service import get_service
 
 app = FastAPI(title=settings.api_title, version=settings.api_version)
@@ -19,7 +22,9 @@ app = FastAPI(title=settings.api_title, version=settings.api_version)
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "providers": settings.provider_order,
-            "symbols": len(get_service().symbols())}
+            "symbols": len(get_service().symbols()),
+            "realtime_provider": settings.realtime_provider,
+            "realtime_ready": settings.realtime_configured()}
 
 
 @app.get("/v1/symbols")
@@ -70,3 +75,27 @@ def export_amibroker(symbols: str = Query("", description="CSV of tickers; empty
 @app.get("/v1/export/amibroker.format", response_class=PlainTextResponse)
 def export_format() -> PlainTextResponse:
     return PlainTextResponse(FORMAT_DEF, media_type="text/plain")
+
+
+@app.get("/v1/intraday/{symbol}", response_model=OHLCVResponse)
+def intraday(symbol: str, resolution: str = "1",
+             days: int = Query(1, ge=1, le=30)) -> OHLCVResponse:
+    """Nến trong phiên (intraday). CẦN API KEY — chưa cấu hình sẽ trả 503.
+
+    resolution: số phút ("1","5","15","60") tuỳ nhà cung cấp.
+    """
+    try:
+        provider = get_realtime_provider()
+    except RealtimeNotConfigured as e:
+        raise HTTPException(
+            status_code=503,
+            detail=(f"Chưa cấu hình realtime ({settings.realtime_provider}): {e}. "
+                    "Đặt các biến MDS_SSI_CONSUMER_ID/SECRET (hoặc MDS_DNSE_*) rồi khởi động lại."),
+        )
+    to = int(time.time())
+    frm = to - days * 86400
+    bars = provider.get_intraday(symbol.upper(), resolution, frm, to)
+    if not bars:
+        raise HTTPException(status_code=404, detail=f"No intraday data for {symbol}")
+    return OHLCVResponse(symbol=symbol.upper(), resolution=f"{resolution}m",
+                         source=provider.name, count=len(bars), bars=bars)

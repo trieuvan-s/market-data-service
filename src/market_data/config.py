@@ -37,6 +37,25 @@ class Settings:
     price_multiplier: float = float(_get("MDS_PRICE_MULTIPLIER", "1.0"))
     export_dir: str = _get("MDS_EXPORT_DIR", str(_ROOT / "export"))
 
+    # --- Realtime / intraday (cần API KEY của tài khoản bạn) ---
+    # Nhà cung cấp intraday: "ssi" (FastConnect Data) hoặc "dnse" (EntradeX).
+    realtime_provider: str = _get("MDS_REALTIME_PROVIDER", "ssi")
+    # SSI FastConnect Data
+    ssi_consumer_id: str = _get("MDS_SSI_CONSUMER_ID", "")
+    ssi_consumer_secret: str = _get("MDS_SSI_CONSUMER_SECRET", "")
+    # DNSE EntradeX (JWT). Có thể dùng token sẵn hoặc user/pass.
+    dnse_token: str = _get("MDS_DNSE_TOKEN", "")
+    dnse_username: str = _get("MDS_DNSE_USERNAME", "")
+    dnse_password: str = _get("MDS_DNSE_PASSWORD", "")
+
+    def realtime_configured(self) -> bool:
+        p = self.realtime_provider.lower()
+        if p == "ssi":
+            return bool(self.ssi_consumer_id and self.ssi_consumer_secret)
+        if p == "dnse":
+            return bool(self.dnse_token or (self.dnse_username and self.dnse_password))
+        return False
+
     # --- API ---
     api_title: str = "VN Market Data Service"
     api_version: str = "0.1.0"
