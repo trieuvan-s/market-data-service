@@ -58,8 +58,9 @@ docker compose up --build
 
 Ví dụ technical-agent gọi:
 ```bash
-curl "http://localhost:8000/v1/indicators/FPT?days=260"
-# -> {"symbol":"FPT","close":74.0,"rsi14":...,"macd":...,"sma200":...}
+curl "http://localhost:8000/v1/indicators/FPT?days=400"
+# -> {"symbol":"FPT","close":74.6,"ma10":..,"ma20":..,"ma50":..,"ma100":..,"ma200":..,
+#     "ema10":..,"ema20":..,"ema50":..,"ema100":..,"ema200":..,"rsi14":..,"macd":..}
 ```
 
 ## Feed cho AmiBroker (không cần API service)

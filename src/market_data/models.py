@@ -42,11 +42,18 @@ class IndicatorSnapshot(BaseModel):
     asof: str
     close: float
     change_pct: Optional[float] = None
-    sma20: Optional[float] = None
-    sma50: Optional[float] = None
-    sma200: Optional[float] = None
-    ema12: Optional[float] = None
-    ema26: Optional[float] = None
+    # Simple moving averages
+    ma10: Optional[float] = None
+    ma20: Optional[float] = None
+    ma50: Optional[float] = None
+    ma100: Optional[float] = None
+    ma200: Optional[float] = None
+    # Exponential moving averages
+    ema10: Optional[float] = None
+    ema20: Optional[float] = None
+    ema50: Optional[float] = None
+    ema100: Optional[float] = None
+    ema200: Optional[float] = None
     rsi14: Optional[float] = None
     macd: Optional[float] = None
     macd_signal: Optional[float] = None

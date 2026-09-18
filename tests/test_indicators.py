@@ -57,7 +57,17 @@ def test_snapshot_fields():
     snap = ind.snapshot("FPT", "vndirect", _bars([float(i) for i in range(1, 260)]))
     assert snap.symbol == "FPT"
     assert snap.rsi14 is not None
-    assert snap.sma200 is not None
+    # full MA/EMA set present with enough history
+    for field in ("ma10", "ma20", "ma50", "ma100", "ma200",
+                  "ema10", "ema20", "ema50", "ema100", "ema200"):
+        assert getattr(snap, field) is not None, field
+
+
+def test_snapshot_short_history_nulls_long_ma():
+    snap = ind.snapshot("X", "vndirect", _bars([float(i) for i in range(1, 30)]))
+    assert snap.ma10 is not None      # đủ 10 phiên
+    assert snap.ma200 is None         # thiếu -> None, không crash
+    assert snap.ema200 is None
 
 
 def test_amibroker_row_format():
