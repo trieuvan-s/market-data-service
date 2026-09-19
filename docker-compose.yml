@@ -5,7 +5,16 @@ services:
     ports:
       - "8000:8000"
     environment:
+      # Nguồn EOD công khai (thêm vnstock nếu muốn: "vndirect,ssi,vnstock")
       MDS_PROVIDERS: "vndirect,ssi"
       MDS_PRICE_MULTIPLIER: "1.0"
       MDS_MAX_WORKERS: "8"
+      # Chặn vnai + token TCBS trong volume /data
+      VNSTOCK_DISABLE_GLOBAL_AGENT: "1"
+      VNSTOCK_DISABLE_AGENT_SETUP: "1"
+      VNSTOCK_TELEMETRY: "off"
+      MDS_TCBS_TOKEN_FILE: "/data/tcbs_tokens.json"
+    volumes:
+      # Bền hoá token TCBS (bootstrap 1 lần bằng mds-tcbs-login rồi copy file vào ./data)
+      - ./data:/data
     restart: unless-stopped

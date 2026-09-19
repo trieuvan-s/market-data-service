@@ -45,9 +45,20 @@ python -m pip install -r requirements.txt
 ## Chạy API service
 ```bash
 uvicorn market_data.api:app --host 0.0.0.0 --port 8000 --app-dir src
-# hoặc Docker:
-docker compose up --build
 ```
+
+### Chạy nền "kiểu Metakit" (bật là chạy tới khi tắt)
+```powershell
+# Windows (không cần Docker) — dùng venv .venv312
+powershell -ExecutionPolicy Bypass -File surfaces\api\start_daemon.ps1        # bật nền
+powershell -ExecutionPolicy Bypass -File surfaces\api\stop_daemon.ps1         # tắt
+```
+```bash
+# Docker (deploy nơi khác) — tự chặn vnai, token TCBS ở ./data
+docker compose up -d --build      # bật nền, tự chạy lại sau reboot
+docker compose down               # tắt
+```
+Docker: bootstrap token 1 lần bằng `mds-tcbs-login` rồi copy `~/.mds/tcbs_tokens.json` vào `./data/tcbs_tokens.json`.
 
 ### Endpoints
 | Method | Path | Mô tả |

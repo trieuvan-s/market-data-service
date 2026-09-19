@@ -1,13 +1,25 @@
 FROM python:3.12-slim
 
 WORKDIR /app
-ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app/src
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/src \
+    # Chặn vnai (vnstock) ghi cấu hình AI/global + tắt telemetry
+    VNSTOCK_DISABLE_GLOBAL_AGENT=1 \
+    VNSTOCK_DISABLE_AGENT_SETUP=1 \
+    VNSTOCK_TELEMETRY=off \
+    # Token TCBS nằm trong volume /data (bootstrap 1 lần rồi copy vào)
+    MDS_TCBS_TOKEN_FILE=/data/tcbs_tokens.json
+
+# vnstock (nguồn phụ) khá nặng (pandas/seaborn) -> bật/tắt qua build arg
+ARG INSTALL_VNSTOCK=1
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && if [ "$INSTALL_VNSTOCK" = "1" ]; then pip install --no-cache-dir "vnstock>=4.0"; fi
 
 COPY src ./src
 COPY symbols ./symbols
+RUN mkdir -p /data
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

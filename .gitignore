@@ -22,6 +22,10 @@ export/
 *.csv
 *.format
 
+# Daemon logs + token volume (Docker) — không commit
+logs/
+data/
+
 # Local env / secrets
 .env
 # TCBS OAuth token (nếu ai đó đổi đường dẫn về trong repo)
