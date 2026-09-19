@@ -13,11 +13,26 @@ from . import indicators as ind
 from .config import settings
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
 from .models import IndicatorSnapshot, OHLCVResponse
+from .fa_service import get_fa_service
+from .providers.fa.tcbs_mcp import NotAuthenticated
 from .realtime import RealtimeNotConfigured, get_realtime_provider
 from .router import DataRouter
 from .service import get_service
 
 _router = DataRouter()
+
+
+async def _fa(coro):
+    """Bọc lỗi FA: chưa login -> 503, lỗi TCBS -> 502."""
+    try:
+        return await coro
+    except NotAuthenticated as e:
+        raise HTTPException(status_code=503,
+                            detail=f"{e} (chạy mds-tcbs-login rồi khởi động lại)")
+    except HTTPException:
+        raise
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"TCBS error: {type(e).__name__}: {e}")
 
 app = FastAPI(title=settings.api_title, version=settings.api_version)
 
@@ -26,7 +41,39 @@ app = FastAPI(title=settings.api_title, version=settings.api_version)
 def health() -> dict:
     from .router import describe
     return {"status": "ok", "symbols": len(get_service().symbols()),
-            "routing": describe()}
+            "routing": describe(),
+            "fa": {"provider": "tcbs-mcp", "authenticated": get_fa_service().token_present()}}
+
+
+# ---- FA endpoints (Technical agent gọi; nguồn = TCBS MCP qua bridge) ----
+@app.get("/v1/fa/overview/{symbol}")
+async def fa_overview(symbol: str):
+    return await _fa(get_fa_service().overview(symbol))
+
+
+@app.get("/v1/fa/ratios/{symbol}")
+async def fa_ratios(symbol: str, period: str = "year", from_year: int = 0):
+    return await _fa(get_fa_service().ratios(symbol, period, from_year or None))
+
+
+@app.get("/v1/fa/income/{symbol}")
+async def fa_income(symbol: str, period: str = "year", from_year: int = 0):
+    return await _fa(get_fa_service().income(symbol, period, from_year or None))
+
+
+@app.get("/v1/fa/balance/{symbol}")
+async def fa_balance(symbol: str, period: str = "year", from_year: int = 0):
+    return await _fa(get_fa_service().balance(symbol, period, from_year or None))
+
+
+@app.get("/v1/fa/cashflow/{symbol}")
+async def fa_cashflow(symbol: str, period: str = "year", from_year: int = 0):
+    return await _fa(get_fa_service().cashflow(symbol, period, from_year or None))
+
+
+@app.get("/v1/fa/rating/{symbol}")
+async def fa_rating(symbol: str, ftype: str = "TICKER"):
+    return await _fa(get_fa_service().rating(symbol, ftype))
 
 
 @app.get("/v1/symbols")

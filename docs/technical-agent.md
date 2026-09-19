@@ -6,10 +6,20 @@ Tài liệu để một **agent phân tích kỹ thuật** lấy dữ liệu t�
 | Việc | Gọi ở đâu |
 |---|---|
 | Giá EOD, chỉ báo kỹ thuật (SMA/EMA/RSI/MACD…) | **service này** — `/v1/indicators`, `/v1/ohlcv`, `/v1/data?intent=eod` |
-| Phân tích cơ bản (BCTC, chỉ số, định giá, rating, tin tức) | **TCBS MCP** — không qua service này |
+| Phân tích cơ bản (BCTC, chỉ số, định giá, rating) | **service này** — `/v1/fa/*` (bridge → TCBS MCP, worker chỉ gọi HTTP) |
 | Giá/nến realtime, intraday (bot) | `/v1/data?intent=intraday` (cần API key SSI/DNSE) |
 
-Worker không phải Claude (vd DeepSeek trong Hermes) lấy FA từ TCBS: xem [ARCHITECTURE.md](ARCHITECTURE.md) mục "Dự án 1" (cách A: Hermes MCP client; cách B: bridge MCP→REST).
+### Endpoint FA (nguồn TCBS qua bridge — cách B, không cần OAuth phía worker)
+| Path | Mô tả |
+|---|---|
+| `GET /v1/fa/overview/{sym}` | hồ sơ DN + rating + sở hữu NN |
+| `GET /v1/fa/ratios/{sym}?period=year\|quarter&from_year=2024` | chỉ số: P/E, P/B, ROE, ROA, EPS… |
+| `GET /v1/fa/income/{sym}?period=&from_year=` | KQKD |
+| `GET /v1/fa/balance/{sym}?...` | BCĐKT |
+| `GET /v1/fa/cashflow/{sym}?...` | LCTT |
+| `GET /v1/fa/rating/{sym}?ftype=TICKER\|TOP200\|INDUSTRY` | điểm đánh giá theo chiều |
+
+Tự nhận Bank/NonBank theo `companyType`. Có cache (TTL mặc định 6h). Chưa đăng nhập TCBS → HTTP 503 (chạy `mds-tcbs-login`). Chi tiết bridge/OAuth: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Cách 1 — Gọi HTTP trực tiếp (mọi ngôn ngữ)
 Service chạy tại `http://<host>:8000`. Agent gọi:

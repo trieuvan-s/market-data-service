@@ -60,6 +60,7 @@ docker compose up --build
 | GET | `/v1/export/amibroker?symbols=FPT,VNM&days=40` | CSV cho AmiBroker |
 | GET | `/v1/export/amibroker.format` | file định nghĩa import |
 | GET | `/v1/intraday/{symbol}?resolution=1&days=1` | nến trong phiên — **cần API key** (503 nếu chưa cấu hình) |
+| GET | `/v1/fa/{overview,ratios,income,balance,cashflow,rating}/{symbol}` | **phân tích cơ bản** (TCBS qua bridge; `mds-tcbs-login` một lần) |
 
 Tích hợp cho technical-agent (client Python, CLI, tool spec, prompt mẫu): xem [docs/technical-agent.md](docs/technical-agent.md).
 
