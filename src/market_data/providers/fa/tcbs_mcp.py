@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import secrets
@@ -105,6 +106,12 @@ class TCBSBridge:
     def __init__(self, url: str = "", token_file: str = "") -> None:
         self.url = (url or settings.tcbs_mcp_url).rstrip("/") + "/"
         self.storage = FileTokenStorage(token_file or settings.tcbs_token_file)
+        # Phiên thường trú: một task worker sở hữu kết nối MCP (initialize 1 lần),
+        # request gửi qua queue -> né lỗi anyio cross-task trong FastAPI đa-request.
+        self._queue: Optional[asyncio.Queue] = None
+        self._worker: Optional[asyncio.Task] = None
+        self._ready: Optional[asyncio.Event] = None
+        self._start_err: Optional[BaseException] = None
 
     async def _fail_redirect(self, auth_url: str) -> None:
         raise NotAuthenticated("TCBS chưa đăng nhập. Chạy: mds-tcbs-login")
@@ -131,24 +138,79 @@ class TCBSBridge:
     async def is_authenticated(self) -> bool:
         return (await self.storage.get_tokens()) is not None
 
-    async def _call(self, coro_name: str, *args):
-        provider = self._provider()
-        async with httpx.AsyncClient(auth=provider, timeout=60,
-                                     headers={"User-Agent": _BROWSER_UA}) as client:
-            async with streamable_http_client(self.url, http_client=client) as (read, write, *_):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    if coro_name == "list":
-                        tools = await session.list_tools()
-                        return [t.name for t in tools.tools]
-                    result = await session.call_tool(args[0], args[1] or {})
-                    return _extract(result)
+    async def _worker_loop(self) -> None:
+        """Sở hữu kết nối MCP suốt vòng đời; xử lý request từ queue."""
+        try:
+            provider = self._provider()
+            async with httpx.AsyncClient(auth=provider, timeout=60,
+                                         headers={"User-Agent": _BROWSER_UA}) as client:
+                async with streamable_http_client(self.url, http_client=client) as (read, write, *_):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        self._ready.set()  # type: ignore[union-attr]
+                        while True:
+                            item = await self._queue.get()  # type: ignore[union-attr]
+                            if item is None:
+                                break
+                            name, args, fut = item
+                            try:
+                                if name == "__list__":
+                                    tools = await session.list_tools()
+                                    fut.set_result([t.name for t in tools.tools])
+                                else:
+                                    res = await session.call_tool(name, args or {})
+                                    fut.set_result(_extract(res))
+                            except Exception as e:  # noqa: BLE001 - lỗi kết nối -> kết thúc worker để tái lập
+                                if not fut.done():
+                                    fut.set_exception(e)
+                                raise
+        except Exception as e:  # noqa: BLE001
+            if self._ready is not None and not self._ready.is_set():
+                self._start_err = e
+                self._ready.set()
+
+    async def _ensure_worker(self) -> None:
+        if self._worker is not None and not self._worker.done():
+            return
+        if not await self.is_authenticated():
+            raise NotAuthenticated("TCBS chưa đăng nhập. Chạy: mds-tcbs-login")
+        self._queue = asyncio.Queue()
+        self._ready = asyncio.Event()
+        self._start_err = None
+        self._worker = asyncio.create_task(self._worker_loop())
+        await self._ready.wait()
+        if self._start_err is not None:
+            err, self._start_err, self._worker = self._start_err, None, None
+            raise err
+
+    async def _submit(self, name: str, args: Optional[dict] = None) -> Any:
+        for attempt in range(2):  # tái kết nối 1 lần nếu phiên vừa chết
+            await self._ensure_worker()
+            fut: asyncio.Future = asyncio.get_event_loop().create_future()
+            await self._queue.put((name, args, fut))  # type: ignore[union-attr]
+            try:
+                return await fut
+            except NotAuthenticated:
+                raise
+            except Exception:  # noqa: BLE001
+                self._worker = None  # buộc tái lập ở vòng sau
+                if attempt == 1:
+                    raise
 
     async def list_tools(self) -> list[str]:
-        return await self._call("list")
+        return await self._submit("__list__")
 
     async def call_tool(self, name: str, arguments: Optional[dict] = None) -> Any:
-        return await self._call("call", name, arguments)
+        return await self._submit(name, arguments)
+
+    async def aclose(self) -> None:
+        if self._queue is not None:
+            with contextlib.suppress(Exception):
+                await self._queue.put(None)
+        if self._worker is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._worker, timeout=5)
+        self._worker = self._queue = self._ready = None
 
 
 # ---------------------------------------------------------------------------

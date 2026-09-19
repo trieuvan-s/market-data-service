@@ -44,6 +44,48 @@ class MarketDataClient:
         """Snapshot chỉ báo kỹ thuật: MA/EMA(10..200), RSI, MACD, Bollinger, ATR..."""
         return self._get(f"/v1/indicators/{symbol.upper()}", days=days)
 
+    # ----- Fundamental (nguồn TCBS qua bridge; source="vnstock" để dùng nguồn phụ) -----
+    def fa_overview(self, symbol: str, source: str = "tcbs") -> Dict[str, Any]:
+        return self._get(f"/v1/fa/overview/{symbol.upper()}", source=source)
+
+    def fa_ratios(self, symbol: str, period: str = "year",
+                  from_year: int = 0, source: str = "tcbs") -> Any:
+        return self._get(f"/v1/fa/ratios/{symbol.upper()}",
+                         period=period, from_year=from_year, source=source)
+
+    def fa_income(self, symbol: str, period: str = "year", from_year: int = 0) -> Any:
+        return self._get(f"/v1/fa/income/{symbol.upper()}", period=period, from_year=from_year)
+
+    def fa_balance(self, symbol: str, period: str = "year", from_year: int = 0) -> Any:
+        return self._get(f"/v1/fa/balance/{symbol.upper()}", period=period, from_year=from_year)
+
+    def fa_cashflow(self, symbol: str, period: str = "year", from_year: int = 0) -> Any:
+        return self._get(f"/v1/fa/cashflow/{symbol.upper()}", period=period, from_year=from_year)
+
+    def fa_rating(self, symbol: str, ftype: str = "TICKER") -> Dict[str, Any]:
+        return self._get(f"/v1/fa/rating/{symbol.upper()}", ftype=ftype)
+
+    def analysis_packet(self, symbol: str) -> Dict[str, Any]:
+        """Gói dữ liệu hợp nhất TA + FA cho Technical agent (1 lần lấy đủ)."""
+        symbol = symbol.upper()
+        packet: Dict[str, Any] = {"symbol": symbol}
+        try:
+            packet["technical"] = self.indicators(symbol)
+        except Exception as e:  # noqa: BLE001
+            packet["technical_error"] = str(e)
+        for key, fn in (("overview", self.fa_overview), ("rating", self.fa_rating)):
+            try:
+                packet[key] = fn(symbol)
+            except Exception as e:  # noqa: BLE001
+                packet[f"{key}_error"] = str(e)
+        try:
+            r = self.fa_ratios(symbol, period="quarter")
+            rows = r.get("result", r) if isinstance(r, dict) else r
+            packet["ratios_latest"] = rows[0] if isinstance(rows, list) and rows else rows
+        except Exception as e:  # noqa: BLE001
+            packet["ratios_error"] = str(e)
+        return packet
+
     def indicators_many(self, symbols: List[str], days: int = 400,
                         ) -> Dict[str, Optional[Dict[str, Any]]]:
         out: Dict[str, Optional[Dict[str, Any]]] = {}

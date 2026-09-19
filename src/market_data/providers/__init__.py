@@ -12,13 +12,12 @@ _REGISTRY: Dict[str, Provider] = {
     SSIProvider.name: SSIProvider(),
 }
 
-# vnstock (nguồn phụ) — chỉ đăng ký nếu cài được (Python <=3.13)
-try:
-    from .fa.vnstock_provider import VNStockEODProvider, available as _vns_available
-    if _vns_available():
-        _REGISTRY[VNStockEODProvider.name] = VNStockEODProvider()
-except Exception:  # noqa: BLE001
-    pass
+# vnstock (nguồn phụ) — đăng ký nếu gói có mặt, nhưng KHÔNG import vnstock lúc này
+# (import vnstock nặng + in banner ~7s -> để lazy tới lúc thật sự fetch, giữ startup nhanh).
+import importlib.util as _ilu  # noqa: E402
+if _ilu.find_spec("vnstock") is not None:
+    from .fa.vnstock_provider import VNStockEODProvider  # nhẹ, không import vnstock
+    _REGISTRY[VNStockEODProvider.name] = VNStockEODProvider()
 
 
 def get_providers(order: List[str]) -> List[Provider]:

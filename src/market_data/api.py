@@ -37,6 +37,14 @@ async def _fa(coro):
 app = FastAPI(title=settings.api_title, version=settings.api_version)
 
 
+@app.on_event("shutdown")
+async def _shutdown() -> None:
+    try:
+        await get_fa_service()._bridge.aclose()
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @app.get("/health")
 def health() -> dict:
     from .router import describe
