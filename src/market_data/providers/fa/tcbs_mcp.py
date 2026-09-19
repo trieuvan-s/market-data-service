@@ -1,25 +1,33 @@
-"""TCBS FA bridge — MCP client + OAuth (cách B).
+"""TCBS FA bridge — MCP client + OAuth (cách B), nguồn FA chính cho Technical agent.
 
-Đóng vai MCP CLIENT tới server MCP của TCBS (mcp.tcbs.com.vn/mcp/tcinvest), tự lo
-OAuth (DCR + authorization_code + PKCE + refresh) qua `mcp` SDK, giữ token ra file
-để dùng lại sau restart. Worker (DeepSeek/Hermes) sau này chỉ gọi REST của service,
-KHÔNG phải biết OAuth.
+Đóng vai MCP CLIENT tới gateway MCP của TCBS (mcp.tcbs.com.vn/mcp/tcinvest), tự lo
+token + refresh (headless), phơi dữ liệu ra REST. Worker (DeepSeek/Hermes) chỉ gọi
+REST, KHÔNG phải biết OAuth.
 
-M3a = client + login. Endpoint /v1/fa/* sẽ thêm ở M3b sau khi xác nhận login chạy.
+TCBS là OAuth GATEWAY: client dùng chung `tcinvest` + callback CỐ ĐỊNH
+`https://mcp.tcbs.com.vn/callback` (không dùng localhost). Vì vậy bootstrap theo kiểu
+OOB (out-of-band): mở URL authorize ở TRÌNH DUYỆT BẤT KỲ (không cần Claude), đăng
+nhập, rồi DÁN URL callback lại — hợp cả môi trường production headless.
 
-Đăng nhập một lần:   mds-tcbs-login       (mở trình duyệt, đăng nhập TCBS, tự lưu token)
-Kiểm tra:            await bridge.is_authenticated()  /  bridge.list_tools()
+Refresh_token của TCBS CÓ ROTATION (mỗi lần refresh cấp token mới, cái cũ chết) →
+token file phải ghi-đè mỗi lần refresh, và CHỈ MỘT instance được dùng một token file.
+
+Đăng nhập một lần:   mds-tcbs-login
+Runtime:             await bridge.list_tools() / bridge.call_tool(name, args)
 """
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import secrets
 from pathlib import Path
 from typing import Any, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx2 as httpx  # mcp 2.x dùng httpx2 (fork), không phải httpx
+import requests
 from pydantic import AnyUrl
 
 from mcp import ClientSession
@@ -29,9 +37,13 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAu
 
 from ...config import settings
 
+# httpx2 UA mặc định bị Cloudflare của TCBS chặn (403). Giả UA trình duyệt.
+_BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+               "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+
 
 # ---------------------------------------------------------------------------
-# Lưu token ra file (giữ qua restart)
+# Lưu token ra file (giữ qua restart; SDK tự ghi lại token mới khi refresh)
 # ---------------------------------------------------------------------------
 class FileTokenStorage(TokenStorage):
     def __init__(self, path: str) -> None:
@@ -41,7 +53,7 @@ class FileTokenStorage(TokenStorage):
     def _load(self) -> dict:
         try:
             return json.loads(self.path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001 - file chưa có / hỏng -> coi như trống
+        except Exception:  # noqa: BLE001 - chưa có / hỏng -> coi như trống
             return {}
 
     def _save(self) -> None:
@@ -65,37 +77,6 @@ class FileTokenStorage(TokenStorage):
         self._save()
 
 
-# ---------------------------------------------------------------------------
-# Server localhost bắt callback OAuth (một lần lúc đăng nhập)
-# ---------------------------------------------------------------------------
-def _serve_callback(port: int) -> dict:
-    captured: dict = {}
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):  # noqa: N802
-            q = parse_qs(urlparse(self.path).query)
-            if "code" in q or "error" in q:
-                captured.update(q)
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.end_headers()
-                self.wfile.write("Đăng nhập TCBS xong. Bạn có thể đóng tab này.".encode("utf-8"))
-            else:
-                self.send_response(404)
-                self.end_headers()
-
-        def log_message(self, *a):  # tắt log
-            pass
-
-    srv = HTTPServer(("127.0.0.1", port), Handler)
-    try:
-        while "code" not in captured and "error" not in captured:
-            srv.handle_request()
-    finally:
-        srv.server_close()
-    return captured
-
-
 def _extract(result: Any) -> Any:
     """CallToolResult -> dict/list JSON (TCBS trả JSON dạng text)."""
     sc = getattr(result, "structuredContent", None)
@@ -113,38 +94,17 @@ def _extract(result: Any) -> Any:
         return {"raw": txt}
 
 
-# ---------------------------------------------------------------------------
-# Bridge
-# ---------------------------------------------------------------------------
 class NotAuthenticated(RuntimeError):
     pass
 
 
+# ---------------------------------------------------------------------------
+# Bridge (runtime: dùng token đã lưu, tự refresh qua mcp SDK)
+# ---------------------------------------------------------------------------
 class TCBSBridge:
-    def __init__(self, url: str = "", token_file: str = "", port: int = 0) -> None:
+    def __init__(self, url: str = "", token_file: str = "") -> None:
         self.url = (url or settings.tcbs_mcp_url).rstrip("/") + "/"
         self.storage = FileTokenStorage(token_file or settings.tcbs_token_file)
-        self.port = port or settings.tcbs_redirect_port
-
-    # ----- OAuth provider -----
-    async def _redirect_handler(self, auth_url: str) -> None:
-        print("\n>>> Mở trình duyệt và đăng nhập TCBS tại URL sau:")
-        print("   ", auth_url, "\n")
-        try:
-            import webbrowser
-            webbrowser.open(auth_url)
-        except Exception:  # noqa: BLE001
-            pass
-
-    async def _callback_handler(self) -> AuthorizationCodeResult:
-        q = await asyncio.get_event_loop().run_in_executor(None, _serve_callback, self.port)
-        if "error" in q:
-            raise RuntimeError(f"OAuth error: {q.get('error')}")
-        return AuthorizationCodeResult(
-            code=q["code"][0],
-            state=q.get("state", [None])[0],
-            iss=q.get("iss", [None])[0],
-        )
 
     async def _fail_redirect(self, auth_url: str) -> None:
         raise NotAuthenticated("TCBS chưa đăng nhập. Chạy: mds-tcbs-login")
@@ -152,11 +112,11 @@ class TCBSBridge:
     async def _fail_callback(self) -> AuthorizationCodeResult:
         raise NotAuthenticated("TCBS chưa đăng nhập. Chạy: mds-tcbs-login")
 
-    def _provider(self, interactive: bool) -> OAuthClientProvider:
-        redirect = f"http://localhost:{self.port}/callback"
+    def _provider(self) -> OAuthClientProvider:
+        # Runtime không tương tác: nếu thiếu token -> raise (không mở trình duyệt).
         meta = OAuthClientMetadata(
             client_name="market-data-service FA bridge",
-            redirect_uris=[AnyUrl(redirect)],
+            redirect_uris=[AnyUrl(settings.tcbs_callback_url)],
             grant_types=["authorization_code", "refresh_token"],
             response_types=["code"],
         )
@@ -164,66 +124,122 @@ class TCBSBridge:
             server_url=self.url.rstrip("/"),
             client_metadata=meta,
             storage=self.storage,
-            redirect_handler=self._redirect_handler if interactive else self._fail_redirect,
-            callback_handler=self._callback_handler if interactive else self._fail_callback,
+            redirect_handler=self._fail_redirect,
+            callback_handler=self._fail_callback,
         )
 
-    # ----- public -----
     async def is_authenticated(self) -> bool:
         return (await self.storage.get_tokens()) is not None
 
-    async def _session(self, interactive: bool):
-        """Context helper: mở client + session đã initialize."""
-        provider = self._provider(interactive)
-        client = httpx.AsyncClient(auth=provider, timeout=60)
-        transport = streamable_http_client(self.url, http_client=client)
-        return client, transport
-
-    async def login(self) -> list[str]:
-        """Chạy luồng OAuth (mở trình duyệt), xác nhận bằng list_tools()."""
-        provider = self._provider(interactive=True)
-        async with httpx.AsyncClient(auth=provider, timeout=120) as client:
+    async def _call(self, coro_name: str, *args):
+        provider = self._provider()
+        async with httpx.AsyncClient(auth=provider, timeout=60,
+                                     headers={"User-Agent": _BROWSER_UA}) as client:
             async with streamable_http_client(self.url, http_client=client) as (read, write, *_):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
-                    tools = await session.list_tools()
-                    return [t.name for t in tools.tools]
-
-    async def list_tools(self) -> list[str]:
-        provider = self._provider(interactive=False)
-        async with httpx.AsyncClient(auth=provider, timeout=60) as client:
-            async with streamable_http_client(self.url, http_client=client) as (read, write, *_):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    tools = await session.list_tools()
-                    return [t.name for t in tools.tools]
-
-    async def call_tool(self, name: str, arguments: Optional[dict] = None) -> Any:
-        provider = self._provider(interactive=False)
-        async with httpx.AsyncClient(auth=provider, timeout=60) as client:
-            async with streamable_http_client(self.url, http_client=client) as (read, write, *_):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(name, arguments or {})
+                    if coro_name == "list":
+                        tools = await session.list_tools()
+                        return [t.name for t in tools.tools]
+                    result = await session.call_tool(args[0], args[1] or {})
                     return _extract(result)
 
+    async def list_tools(self) -> list[str]:
+        return await self._call("list")
+
+    async def call_tool(self, name: str, arguments: Optional[dict] = None) -> Any:
+        return await self._call("call", name, arguments)
+
 
 # ---------------------------------------------------------------------------
-# CLI đăng nhập một lần:  mds-tcbs-login
+# Bootstrap OOB (một lần) — production, không cần Claude
 # ---------------------------------------------------------------------------
+def _pkce() -> tuple[str, str]:
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    return verifier, challenge
+
+
+async def _persist(storage: FileTokenStorage, raw: dict) -> None:
+    client = OAuthClientInformationFull(
+        client_id=settings.tcbs_client_id,
+        client_secret=settings.tcbs_client_secret,
+        redirect_uris=[settings.tcbs_callback_url],
+        grant_types=["authorization_code", "refresh_token"],
+        response_types=["code"],
+        token_endpoint_auth_method="client_secret_post",
+    )
+    tok = OAuthToken(
+        access_token=raw["access_token"],
+        token_type=raw.get("token_type", "Bearer"),
+        expires_in=raw.get("expires_in"),
+        refresh_token=raw.get("refresh_token"),
+        scope=raw.get("scope"),
+    )
+    await storage.set_client_info(client)
+    await storage.set_tokens(tok)
+
+
 def login_cli() -> int:
+    """Đăng nhập TCBS một lần (OOB). Chạy được ở bất kỳ máy nào có trình duyệt."""
     bridge = TCBSBridge()
-    print(f"TCBS MCP : {bridge.url}")
-    print(f"Token    : {bridge.storage.path}")
-    print(f"Callback : http://localhost:{bridge.port}/callback")
+    verifier, challenge = _pkce()
+    state = secrets.token_urlsafe(16)
+    params = {
+        "response_type": "code",
+        "client_id": settings.tcbs_client_id,
+        "redirect_uri": settings.tcbs_callback_url,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    }
+    auth_url = settings.tcbs_authorize_url + "?" + urlencode(params)
+    print("=== Đăng nhập TCBS (OOB) ===")
+    print("1) Mở URL sau trong TRÌNH DUYỆT BẤT KỲ, đăng nhập TCBS:\n")
+    print("   ", auth_url, "\n")
     try:
-        tools = asyncio.run(bridge.login())
-    except Exception as e:  # noqa: BLE001
-        print(f"\n[LỖI] Đăng nhập thất bại: {type(e).__name__}: {e}")
+        import webbrowser
+        webbrowser.open(auth_url)
+    except Exception:  # noqa: BLE001
+        pass
+    print(f"2) Sau khi đăng nhập, trình duyệt nhảy về {settings.tcbs_callback_url}?code=...")
+    pasted = input("3) Dán TOÀN BỘ URL callback đó vào đây rồi Enter:\n> ").strip()
+
+    q = parse_qs(urlparse(pasted).query)
+    code = (q.get("code") or [""])[0]
+    st = (q.get("state") or [""])[0]
+    if not code:
+        print("[LỖI] Không tìm thấy 'code' trong URL đã dán.")
         return 1
-    print(f"\n[OK] Đăng nhập TCBS thành công — {len(tools)} tool khả dụng.")
-    print("Ví dụ:", ", ".join(tools[:6]), "...")
-    print("Token đã lưu, các lần sau bridge tự dùng lại (auto-refresh).")
+    if st and st != state:
+        print("[LỖI] state không khớp — có thể bị can thiệp. Dừng để an toàn.")
+        return 1
+
+    r = requests.post(
+        settings.tcbs_token_url,
+        data={
+            "grant_type": "authorization_code", "code": code,
+            "redirect_uri": settings.tcbs_callback_url,
+            "client_id": settings.tcbs_client_id,
+            "client_secret": settings.tcbs_client_secret,
+            "code_verifier": verifier,
+        },
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 "Accept": "application/json", "User-Agent": _BROWSER_UA},
+        timeout=30,
+    )
+    if r.status_code != 200:
+        print(f"[LỖI] Đổi token thất bại HTTP {r.status_code}: {r.text[:200]}")
+        return 1
+    asyncio.run(_persist(bridge.storage, r.json()))
+    print(f"\n[OK] Đã lưu token: {bridge.storage.path}")
+    try:
+        tools = asyncio.run(bridge.list_tools())
+        print(f"[OK] Xác nhận bridge: {len(tools)} tool TCBS khả dụng.")
+    except Exception as e:  # noqa: BLE001
+        print(f"[Cảnh báo] Lưu token OK nhưng list_tools lỗi: {e}")
+    print("Lưu ý: refresh_token có rotation — chỉ chạy 1 instance dùng token file này.")
     return 0
 
 

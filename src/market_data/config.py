@@ -60,7 +60,16 @@ class Settings:
     tcbs_mcp_url: str = _get("MDS_TCBS_MCP_URL", "https://mcp.tcbs.com.vn/mcp/tcinvest/")
     tcbs_token_file: str = _get("MDS_TCBS_TOKEN_FILE",
                                 str(Path.home() / ".mds" / "tcbs_tokens.json"))
-    tcbs_redirect_port: int = int(_get("MDS_TCBS_REDIRECT_PORT", "3000"))
+    # OAuth gateway của TCBS (client dùng chung + callback cố định — xác minh 2026-09-19).
+    # Bootstrap kiểu OOB: mở authorize ở trình duyệt bất kỳ, dán URL callback lại.
+    tcbs_authorize_url: str = _get("MDS_TCBS_AUTHORIZE_URL",
+                                   "https://mcp.tcbs.com.vn/tcinvest/authorize")
+    tcbs_token_url: str = _get("MDS_TCBS_TOKEN_URL",
+                               "https://mcp.tcbs.com.vn/tcinvest/token")
+    tcbs_callback_url: str = _get("MDS_TCBS_CALLBACK_URL",
+                                  "https://mcp.tcbs.com.vn/callback")
+    tcbs_client_id: str = _get("MDS_TCBS_CLIENT_ID", "tcinvest")
+    tcbs_client_secret: str = _get("MDS_TCBS_CLIENT_SECRET", "dummy")
     fa_cache_ttl: int = int(_get("MDS_FA_CACHE_TTL", "21600"))  # 6h; FA đổi theo quý
 
     # --- API ---
