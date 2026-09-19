@@ -56,6 +56,13 @@ class Settings:
             return bool(self.dnse_token or (self.dnse_username and self.dnse_password))
         return False
 
+    # --- TCBS FA bridge (MCP + OAuth) — nguồn FA chính cho Technical agent ---
+    tcbs_mcp_url: str = _get("MDS_TCBS_MCP_URL", "https://mcp.tcbs.com.vn/mcp/tcinvest/")
+    tcbs_token_file: str = _get("MDS_TCBS_TOKEN_FILE",
+                                str(Path.home() / ".mds" / "tcbs_tokens.json"))
+    tcbs_redirect_port: int = int(_get("MDS_TCBS_REDIRECT_PORT", "3000"))
+    fa_cache_ttl: int = int(_get("MDS_FA_CACHE_TTL", "21600"))  # 6h; FA đổi theo quý
+
     # --- API ---
     api_title: str = "VN Market Data Service"
     api_version: str = "0.1.0"

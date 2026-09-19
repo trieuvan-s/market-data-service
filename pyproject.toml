@@ -7,21 +7,25 @@ name = "market-data-service"
 version = "0.1.0"
 description = "VN market data service (public sources) — OHLCV feed for AmiBroker and technical analysis"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [
     "requests>=2.31",
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "pydantic>=2.6",
+    "mcp>=2.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+# Nguồn FA phụ (chạy Python <=3.13). Cài riêng: pip install .[fa-vnstock]
+fa-vnstock = ["vnstock>=4.0"]
 
 [project.scripts]
 mds-fetch = "market_data.cli:main"
 mds-indicators = "market_data.client:main"
+mds-tcbs-login = "market_data.providers.fa.tcbs_mcp:login_cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]

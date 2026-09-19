@@ -6,6 +6,7 @@ __pycache__/
 build/
 dist/
 .venv/
+.venv312/
 venv/
 env/
 
@@ -23,6 +24,9 @@ export/
 
 # Local env / secrets
 .env
+# TCBS OAuth token (nếu ai đó đổi đường dẫn về trong repo)
+tcbs_tokens.json
+*.token.json
 
 # OS / editor
 .DS_Store
