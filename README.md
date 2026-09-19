@@ -12,7 +12,7 @@ Cung cấp **3 nhóm dữ liệu**:
 | **Feed AmiBroker** (EOD → CSV → OLE) | CLI `mds-fetch` + Task Scheduler | VNDirect + SSI | Không |
 
 > 📖 **Deploy sang thiết bị khác:** đọc kỹ **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
-> 🏛 Thiết kế tổng thể: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · Tích hợp agent: **[docs/technical-agent.md](docs/technical-agent.md)**.
+> 🏛 Thiết kế: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · Tích hợp agent: **[docs/technical-agent.md](docs/technical-agent.md)** · System prompt 4 agent (Technical/Analyst/Report/Orchestrator): **[docs/agent-prompts.md](docs/agent-prompts.md)**.
 
 ---
 
