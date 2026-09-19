@@ -185,10 +185,15 @@ class TCBSBridge:
 
     @staticmethod
     def _is_auth_error(result: Any) -> bool:
-        """TCBS trả lỗi upstream 401 DƯỚI DẠNG kết quả tool {raw:...} (không phải HTTP 401)."""
+        """TCBS trả lỗi upstream 401/403 DƯỚI DẠNG kết quả tool {raw:...} (không phải HTTP status
+        thật). Xác nhận thực nghiệm: token hết hạn/vừa bị rotate-hết-hạn có thể trả 401
+        (HTTPStatusError '401 Unauthorized') HOẶC 403 (HTTPStatusError '403 Forbidden') tuỳ trạng
+        thái — cả hai đều cần refresh, không chỉ 401."""
         if isinstance(result, dict):
             raw = result.get("raw")
-            if isinstance(raw, str) and ("401" in raw or "Unauthorized" in raw):
+            if isinstance(raw, str) and any(
+                needle in raw for needle in ("401", "403", "Unauthorized", "Forbidden")
+            ):
                 return True
         return False
 
@@ -231,7 +236,7 @@ class TCBSBridge:
                         await self._refresh_token()
                     await self.aclose()
                     continue
-                raise NotAuthenticated("TCBS 401 sau khi refresh — chạy lại mds-tcbs-login")
+                raise NotAuthenticated("TCBS 401/403 sau khi refresh — chạy lại mds-tcbs-login")
             return result
 
     async def list_tools(self) -> list[str]:

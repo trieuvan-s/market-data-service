@@ -8,10 +8,21 @@ Hướng dẫn cho **người hoặc agent** deploy `market-data-service` lên m
 
 1. **Token TCBS = credential cấp tài khoản.** Ai có file token đều truy cập được dữ liệu TCBS của chủ tài khoản. **Không commit, không gửi qua chat/log, không để công khai.** File nằm ở `~/.mds/tcbs_tokens.json` (hoặc `./data/` khi dùng Docker) — đã được gitignore.
 
-2. **Refresh token CÓ ROTATION.** Mỗi lần làm mới, TCBS cấp token mới và **huỷ token cũ**. Hệ quả:
-   - **CHỈ MỘT instance được dùng MỘT token file.** Chạy 2 nơi cùng một token → chúng vô hiệu hoá lẫn nhau.
-   - Deploy nhiều máy? Mỗi máy phải **bootstrap token riêng** (mỗi máy = một tài khoản đăng nhập, hoặc chấp nhận chỉ 1 máy hoạt động tại một thời điểm).
-   - Access token sống ~8h; service **tự refresh**. Chỉ khi refresh_token chết (lâu không dùng / bị thu hồi) mới cần chạy lại `mds-tcbs-login`.
+2. **Refresh token CÓ ROTATION — nhưng THEO LƯỢT DÙNG, không theo lần đăng nhập.** Đã kiểm
+   chứng thực nghiệm (2026-09-19):
+   - ✅ **Đăng nhập độc lập trên thiết bị khác (cùng tài khoản TCBS) KHÔNG giết session hiện
+     tại của bạn.** Mỗi lần `mds-tcbs-login` tạo một **chuỗi rotation độc lập** — các chuỗi
+     không ảnh hưởng nhau. Đã test: refresh bằng token cũ vẫn HTTP 200 sau khi một thiết bị
+     khác đăng nhập mới bằng cùng tài khoản.
+   - ⚠️ **Rủi ro thật là dùng CHUNG một FILE token cho 2 instance chạy song song.** Mỗi lần
+     `/token` được gọi, giá trị refresh_token đó bị "đốt" (dùng lại lần 2 → lỗi ngay,
+     HTTP 500). Nếu 2 instance cùng đọc 1 file và cùng tự refresh, instance nào refresh
+     trước sẽ làm giá trị cũ chết, instance kia cầm giá trị đã chết → lỗi. **Do đó: mỗi
+     instance (mỗi máy chạy service) cần bootstrap token RIÊNG** (`mds-tcbs-login` trên từng
+     máy, không copy/share cùng một file `tcbs_tokens.json` giữa các instance đang chạy).
+   - Access token sống ~8h; service **tự refresh** (đã vá: phát hiện cả lỗi 401 lẫn 403 từ
+     upstream). Chỉ khi refresh_token chết (dùng trùng giá trị / lâu không dùng / bị thu hồi
+     thủ công) mới cần chạy lại `mds-tcbs-login` trên MÁY ĐÓ.
 
 3. **Python ≤ 3.13** nếu bật vnstock (3.14 fail numpy). Core chạy 3.10+. Docker đã dùng 3.12.
 

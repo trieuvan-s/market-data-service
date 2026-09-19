@@ -137,7 +137,7 @@ Xem đầy đủ trong [.env.example](.env.example).
 ## ⚠️ Lưu ý quan trọng (đọc trước khi deploy)
 
 1. **Token TCBS là credential** — chỉ ở `~/.mds` (đã gitignore). **Không commit, không in, không share.**
-2. **Refresh token có ROTATION** → **CHỈ MỘT instance dùng một token file**; hai nơi cùng dùng sẽ vô hiệu lẫn nhau. Access token 8h, bridge **tự refresh**; chỉ khi refresh_token chết mới chạy lại `mds-tcbs-login`.
+2. **Refresh token rotation theo LƯỢT DÙNG (đã kiểm chứng thực nghiệm), không theo lần đăng nhập.** Đăng nhập độc lập ở thiết bị khác (cùng tài khoản) **không** giết session hiện tại — mỗi lần login tạo 1 chuỗi rotation riêng. Rủi ro thật là **share CHUNG 1 file token cho nhiều instance đang chạy** (ai refresh trước làm giá trị cũ chết). → **Mỗi instance bootstrap token riêng**, không share file giữa các máy đang chạy song song. Access token 8h, bridge tự refresh (bắt cả lỗi 401/403). Chi tiết: [DEPLOYMENT.md §0.2](docs/DEPLOYMENT.md).
 3. **vnstock/vnai** tự ghi `~/.claude/CLAUDE.md` + `AGENTS.md`. Các biến `VNSTOCK_DISABLE_*` đã chặn (Docker set sẵn). Khuyến nghị chạy vnstock trong Docker để cô lập khỏi HOME.
 4. **Đơn vị giá AmiBroker:** VNDirect trả **nghìn đồng** (74.0). Nếu DB lưu `74000` → dùng `--multiplier 1000`. **Backup DB trước lần import đầu.**
 5. **Python ≤3.13** cho vnstock (3.14 fail numpy). Core chạy 3.10+.

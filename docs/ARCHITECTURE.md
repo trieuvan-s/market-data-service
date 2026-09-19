@@ -37,9 +37,11 @@ Chi tiết bridge (`market_data/providers/fa/tcbs_mcp.py`):
   (`mds-tcbs-login`): mở authorize ở trình duyệt bất kỳ, dán URL callback → đổi token. Không cần Claude.
 - **Phiên thường trú**: một worker-task sở hữu 1 kết nối MCP (initialize 1 lần) → call sau ~0.4s
   (né lỗi anyio cross-task trong FastAPI). Request đi qua queue.
-- **Tự refresh token**: access_token 8h; upstream 401 trả dưới dạng kết quả tool `{raw}` (không
-  phải HTTP 401) → bridge phát hiện, tự refresh + reconnect + retry. Refresh_token **có rotation**
-  → token file ghi-đè mỗi lần, **1 instance/1 token**.
+- **Tự refresh token**: access_token 8h; upstream 401/403 trả dưới dạng kết quả tool `{raw}`
+  (không phải HTTP status thật) → bridge phát hiện, tự refresh + reconnect + retry. Refresh_token
+  **rotation theo lượt dùng** (đã kiểm chứng thực nghiệm 2026-09-19: đăng nhập độc lập ở thiết bị
+  khác KHÔNG giết session hiện tại — mỗi login là 1 chuỗi rotation riêng; rủi ro thật là 2 instance
+  chạy song song **share chung 1 file token**) → mỗi instance bootstrap token riêng.
 - **Auto-fallback**: TCBS lỗi → `fa_service` tự chuyển **vnstock** (nhãn `_fallback_from`).
 - **TA**: `/v1/indicators?source=tcbs` dùng `getTechnicalIndicator` của TCBS; mặc định `computed`
   tự tính đủ bộ (đã cross-check khớp TCBS).
