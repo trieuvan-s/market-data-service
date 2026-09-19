@@ -76,7 +76,7 @@ class Settings:
 
     # --- API ---
     api_title: str = "VN Market Data Service"
-    api_version: str = "0.1.0"
+    api_version: str = "1.0.0"
 
     def load_symbols(self) -> List[str]:
         p = Path(self.symbols_file)
