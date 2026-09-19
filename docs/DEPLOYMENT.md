@@ -120,6 +120,17 @@ curl -s http://<host>:8000/health
 - [ ] `GET /v1/fa/ratios/FPT` trả `result:[...]` (không phải `{raw:...}` → nếu raw = token hỏng)
 - [ ] `GET /v1/fa/ratios/FPT?source=vnstock` trả `_source:"vnstock"` (dự phòng OK)
 
+**Nếu dùng Ⓐ EOD live daemon (thay Metakit) — verify AN TOÀN trước khi bật auto-import
+trên DB thật** (chỉ dùng mã ảo, không đụng dữ liệu thật, cần Windows + pywin32):
+```powershell
+python surfaces\amibroker\verify_ole_import.py --db "E:\Fireant_Database\AmiBroker"
+```
+- [ ] In ra `[HOÀN TẤT] ... KHÔNG đụng mã thật nào` và giá đọc-lại khớp giá đã ghi
+- [ ] (một lần, thủ công) thử `--only <1 mã thật> --auto-import 1`, mở AmiBroker kiểm tra
+  chart mã đó trước khi bật auto-import cho toàn bộ universe
+- [ ] Symbol test để lại trong DB (nếu có, rỗng 0 dòng) không ảnh hưởng gì — xoá tuỳ ý qua
+  GUI AmiBroker: chuột phải mã → *Delete Symbol* (OLE của AmiBroker không hỗ trợ xoá tự động)
+
 ---
 
 ## [6] Vận hành
@@ -131,6 +142,8 @@ curl -s http://<host>:8000/health
 | `fa.authenticated=false` hoặc FA trả `{raw:401}` sau refresh | refresh_token đã chết → chạy lại `mds-tcbs-login`, thay token file, restart |
 | Đổi nguồn giá | sửa `MDS_PROVIDERS` rồi restart |
 | Tắt vnstock fallback | `MDS_FA_AUTO_FALLBACK=0` |
+| Ⓐ EOD daemon: xem log / tắt | `logs\eod_daemon.log` · `stop_eod_daemon.ps1` |
+| Ⓐ EOD daemon: bật tự nạp AmiBroker | `start_eod_daemon.ps1 -AutoImport 1 -DbPath "..."` (làm [5] trước) |
 
 ---
 
@@ -145,6 +158,9 @@ curl -s http://<host>:8000/health
 | `/v1/intraday` trả 503 | Chưa có key SSI/DNSE | Điền `MDS_SSI_*`/`MDS_DNSE_*` (tính năng chưa bật) |
 | Giá AmiBroker sai 1000 lần | Lệch đơn vị | `--multiplier 1000` / `MDS_PRICE_MULTIPLIER=1000` |
 | clone repo bị từ chối | Repo private | Dùng PAT/deploy key |
+| `verify_ole_import.py` báo thiếu pywin32 | Chưa cài `pywin32` | `pip install pywin32` (chỉ cần cho công cụ verify này, Windows) |
+| Ⓐ daemon: `Thị trường đang ĐÓNG cửa` khi tưởng đang giờ giao dịch | Sai múi giờ server | Set TZ server = Asia/Ho_Chi_Minh (mục [0].3) hoặc kiểm `MDS_EOD_*_OPEN/CLOSE` |
+| Symbol test (vd `MDSTEST`) còn trong AmiBroker sau verify | OLE AmiBroker không hỗ trợ xoá symbol tự động | Vô hại (0 dòng dữ liệu); xoá tuỳ ý qua GUI: chuột phải → Delete Symbol |
 
 ---
 

@@ -9,7 +9,8 @@ Cung cấp **3 nhóm dữ liệu**:
 | **Price / TA** (giá EOD + chỉ báo kỹ thuật) | `/v1/indicators`, `/v1/ohlcv`, `/v1/data` | VNDirect + SSI (+ vnstock dự phòng); TA **tự tính** | Không |
 | **FA** (phân tích cơ bản: BCTC, chỉ số, rating) | `/v1/fa/*` | **TCBS MCP** (chính) + vnstock (dự phòng) | TCBS OAuth (1 lần) |
 | **Realtime / intraday** (cho trading bot) | `/v1/intraday`, `/v1/data?intent=realtime` | SSI FastConnect / DNSE | API key (chưa bật) |
-| **Feed AmiBroker** (EOD → CSV → OLE) | CLI `mds-fetch` + Task Scheduler | VNDirect + SSI | Không |
+| **Feed AmiBroker** — batch (1 lần) | CLI `mds-fetch` + Task Scheduler | VNDirect + SSI | Không |
+| **Feed AmiBroker** — **Ⓐ live daemon** (poll trong phiên, thay Metakit) | `surfaces/amibroker/eod_live_daemon.py` | VNDirect + SSI | Không |
 
 > 📖 **Deploy sang thiết bị khác:** đọc kỹ **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 > 🏛 Thiết kế: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · Tích hợp agent: **[docs/technical-agent.md](docs/technical-agent.md)** · System prompt 4 agent (Technical/Analyst/Report/Orchestrator): **[docs/agent-prompts.md](docs/agent-prompts.md)**.
@@ -122,6 +123,10 @@ python surfaces/api/agent_demo.py FPT VCB --url http://localhost:8000
 | `MDS_FA_CACHE_TTL` | `21600` (6h) | TTL cache FA |
 | `MDS_FA_AUTO_FALLBACK` | `1` | TCBS lỗi → tự chuyển vnstock |
 | `MDS_PRICE_MULTIPLIER` | `1.0` | Đơn vị giá xuất AmiBroker (1.0=nghìn đồng, 1000=đồng) |
+| `MDS_EOD_POLL_INTERVAL` | `60` | (Ⓐ daemon) giây giữa các lần poll khi thị trường MỞ |
+| `MDS_EOD_MORNING_OPEN/CLOSE`, `MDS_EOD_AFTERNOON_OPEN/CLOSE` | `09:00`/`11:30`/`13:00`/`15:00` | (Ⓐ daemon) khung giờ phiên sáng/chiều (giờ hệ thống — server phải chạy múi giờ VN) |
+| `MDS_EOD_DAYS` | `5` | (Ⓐ daemon) số ngày kéo mỗi vòng |
+| `MDS_EOD_AUTO_IMPORT` / `MDS_AMIBROKER_DB` | `0` / — | (Ⓐ daemon) tự nạp OLE mỗi vòng + đường dẫn DB |
 | `VNSTOCK_DISABLE_GLOBAL_AGENT` / `VNSTOCK_DISABLE_AGENT_SETUP` / `VNSTOCK_TELEMETRY` | `1`/`1`/`off` | **Chặn vnai** ghi cấu hình AI/global (bắt buộc) |
 | `MDS_SSI_*` / `MDS_DNSE_*` | — | Key realtime (chưa bật) |
 
@@ -142,12 +147,47 @@ Chi tiết deploy từng bước + xử lý sự cố: **[docs/DEPLOYMENT.md](do
 
 ---
 
-## Feed AmiBroker (độc lập, không cần API)
+## Feed AmiBroker
+
+### Batch — 1 lần/ngày (đơn giản)
 ```bash
 python surfaces/amibroker/fetch_to_csv.py --days 40                    # kéo → CSV
 cscript //nologo surfaces\amibroker\import_amibroker.js "E:\...\AmiBroker"   # nạp OLE (Windows)
 ```
 Tự động hằng ngày: `surfaces\amibroker\install_task.ps1` (Task Scheduler, T2–T6 15:15).
+
+### Ⓐ EOD live daemon — poll liên tục trong phiên (thay thế Metakit)
+Khác batch (chạy 1 lần cuối ngày), daemon này **chạy nền suốt phiên**: mỗi
+`MDS_EOD_POLL_INTERVAL` giây (mặc định 60s) kéo lại giá và cập nhật **nến ngày đang
+hình thành** (O/H/L/C=giá hiện tại/V cộng dồn) vào AmiBroker — đúng vai trò luồng EOD
+của Metakit. Ngoài giờ giao dịch, daemon tự ngủ và kiểm tra định kỳ tới khi mở cửa lại.
+
+```powershell
+# chạy nền (Windows) — không tự nạp AmiBroker (mặc định, an toàn để thử trước)
+powershell -ExecutionPolicy Bypass -File surfaces\amibroker\start_eod_daemon.ps1
+
+# chạy nền + TỰ NẠP AmiBroker mỗi vòng (bật khi đã xác nhận đơn vị giá khớp — xem cảnh báo dưới)
+powershell -ExecutionPolicy Bypass -File surfaces\amibroker\start_eod_daemon.ps1 `
+    -AutoImport 1 -DbPath "E:\Fireant_Database\AmiBroker"
+
+# tắt
+powershell -ExecutionPolicy Bypass -File surfaces\amibroker\stop_eod_daemon.ps1
+```
+```bash
+# chạy tay / test (bỏ qua cổng giờ giao dịch để ép chạy ngay)
+python surfaces/amibroker/eod_live_daemon.py --once --ignore-market-hours --only FPT,VNM
+```
+Log: `logs/eod_daemon.log`. Cấu hình giờ giao dịch/nhịp poll qua `MDS_EOD_*` (xem `.env.example`).
+
+**⚠️ Trước khi bật `-AutoImport 1` trên DB thật:** xác nhận đơn vị giá khớp (mục cảnh
+báo bên dưới) và cân nhắc chạy thử `--only <1 mã>` trước khi bật cho toàn bộ universe.
+
+**Kiểm chứng an toàn (không đụng dữ liệu thật):** script `verify_ole_import.py` test
+trọn vẹn pipeline CSV → OLE Import → AmiBroker → đọc lại xác nhận, dùng **mã ảo**
+(không tồn tại trong DB) nên **không rủi ro** cho dữ liệu thật:
+```bash
+python surfaces/amibroker/verify_ole_import.py --db "E:\Fireant_Database\AmiBroker"
+```
 
 ## Test
 ```bash

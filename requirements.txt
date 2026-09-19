@@ -3,3 +3,7 @@ fastapi>=0.110
 uvicorn[standard]>=0.29
 pydantic>=2.6
 mcp>=2.0
+
+# pywin32 — chỉ cần cho surfaces/amibroker/verify_ole_import.py (Windows only, verify
+# OLE import an toàn bằng mã ảo). Không cần cho phần còn lại của service.
+# pip install pywin32

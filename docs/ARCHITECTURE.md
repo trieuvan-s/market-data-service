@@ -22,7 +22,7 @@ cùng import package `market_data` → chạy độc lập hoặc đồng thời
 |---|---|---|---|---|
 | **1. Trợ lý Hermes (tư vấn+CSKH)** | FA sâu, rating, tin tức + PTKT | **TCBS MCP** (FA) + core API (giá/chỉ báo) | MCP (OAuth) + HTTP | on-demand |
 | **2. Bot phái sinh VN30 / tài sản số** | tick, orderbook, realtime | **SSI FastConnect / DNSE** | REST + websocket/MQTT (key) | realtime |
-| **3. AmiBroker EOD** | OHLCV ngày, ~1800 mã | **VNDirect / SSI công khai** | REST công khai → CSV → OLE | 1 lần/ngày |
+| **3. AmiBroker EOD** | OHLCV ngày, ~1800 mã | **VNDirect / SSI công khai** | REST công khai → CSV → OLE | **Ⓐ daemon: poll trong phiên** (mặc định 60s, thay Metakit) hoặc batch 1 lần/ngày |
 
 ## Dự án 1 (Hermes) — FA bridge TCBS (ĐÃ CHỌN cách B, đã build v1.0.0)
 
@@ -49,7 +49,9 @@ Chi tiết bridge (`market_data/providers/fa/tcbs_mcp.py`):
 1. **TCBS ở tầng trợ lý, không nhét vào đường ống realtime** (khác nhịp, OAuth, không bulk).
 2. **Bot realtime kết nối THẲNG SSI/DNSE** qua client dùng chung; chỉ dựng "fan-out"
    (1 upstream → rebroadcast) khi có *nhiều* consumer cùng một luồng.
-3. **AmiBroker giữ batch CLI** (mỗi ngày một lần), không cần service 24/7.
+3. **AmiBroker có 2 chế độ:** batch CLI (đơn giản, 1 lần/ngày) hoặc **Ⓐ live daemon** (poll
+   trong phiên, tự tắt/mở theo giờ giao dịch — đúng vai trò Metakit). Cả hai độc lập với
+   service API (Ⓒ), không cần chạy 24/7 nếu chỉ dùng AmiBroker.
 
 ## Chọn kết nối theo intent (router)
 

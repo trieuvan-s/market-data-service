@@ -37,6 +37,17 @@ class Settings:
     price_multiplier: float = float(_get("MDS_PRICE_MULTIPLIER", "1.0"))
     export_dir: str = _get("MDS_EXPORT_DIR", str(_ROOT / "export"))
 
+    # --- EOD live daemon (Ⓐ) — poll trong phiên, cập nhật nến ngày "sống" cho AmiBroker ---
+    eod_poll_interval: int = int(_get("MDS_EOD_POLL_INTERVAL", "60"))     # giây, khi thị trường MỞ
+    eod_idle_check: int = int(_get("MDS_EOD_IDLE_CHECK", "120"))         # giây, khi thị trường ĐÓNG (kiểm tra định kỳ, tránh ngủ quá lâu nếu giờ hệ thống/cấu hình thay đổi)
+    eod_morning_open: str = _get("MDS_EOD_MORNING_OPEN", "09:00")
+    eod_morning_close: str = _get("MDS_EOD_MORNING_CLOSE", "11:30")
+    eod_afternoon_open: str = _get("MDS_EOD_AFTERNOON_OPEN", "13:00")
+    eod_afternoon_close: str = _get("MDS_EOD_AFTERNOON_CLOSE", "15:00")   # bao gồm ATC + đệm
+    eod_days: int = int(_get("MDS_EOD_DAYS", "5"))                       # số ngày kéo mỗi vòng (đủ nến hôm nay + liên tục qua cuối tuần)
+    eod_auto_import: bool = _get("MDS_EOD_AUTO_IMPORT", "0") == "1"      # 1 = tự cscript import vào AmiBroker mỗi vòng
+    eod_amibroker_db: str = _get("MDS_AMIBROKER_DB", "")                 # đường dẫn DB AmiBroker (rỗng = import vào DB đang mở)
+
     # --- Realtime / intraday (cần API KEY của tài khoản bạn) ---
     # Nhà cung cấp intraday: "ssi" (FastConnect Data) hoặc "dnse" (EntradeX).
     realtime_provider: str = _get("MDS_REALTIME_PROVIDER", "ssi")
