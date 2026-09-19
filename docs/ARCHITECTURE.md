@@ -24,20 +24,25 @@ cùng import package `market_data` → chạy độc lập hoặc đồng thời
 | **2. Bot phái sinh VN30 / tài sản số** | tick, orderbook, realtime | **SSI FastConnect / DNSE** | REST + websocket/MQTT (key) | realtime |
 | **3. AmiBroker EOD** | OHLCV ngày, ~1800 mã | **VNDirect / SSI công khai** | REST công khai → CSV → OLE | 1 lần/ngày |
 
-## Dự án 1 (Hermes) — worker DeepSeek lấy FA từ TCBS thế nào?
+## Dự án 1 (Hermes) — FA bridge TCBS (ĐÃ CHỌN cách B, đã build v1.0.0)
 
-MCP là giao thức **mở**, nhưng **model DeepSeek không tự nói MCP** — nó chỉ *function-calling*.
-Cần một MCP client làm cầu. Hai cách:
+MCP là giao thức mở, nhưng **DeepSeek không tự nói MCP** (chỉ function-calling). Đã chọn
+**cách B — Bridge MCP→REST**: service đóng vai *MCP client* tới TCBS, giữ OAuth token phía
+server, phơi FA ra REST thường. Worker (DeepSeek/bất kỳ model nào) **chỉ gọi HTTP**, không
+đụng OAuth → model-agnostic.
 
-- **A. Hermes tự có MCP client (+OAuth):** worker DeepSeek gọi TCBS MCP qua client của Hermes.
-  Hợp khi Hermes đã hỗ trợ MCP + OAuth (DCR, auth code, refresh token; login trình duyệt 1 lần).
-- **B. Bridge MCP→REST (khuyến nghị cho hệ multi-model):** một tiến trình đóng vai *MCP client*
-  tới TCBS (giữ OAuth token phía server), phơi FA ra **REST thường**. DeepSeek/bất kỳ worker nào
-  chỉ gọi HTTP, không phải biết MCP/OAuth. Gom toàn bộ OAuth về một chỗ.
-
-> Vì Hermes dùng DeepSeek (không phải Claude), **B giúp model-agnostic**. Nếu chọn B, sẽ bổ sung
-> `market_data/providers/fa/tcbs_mcp.py` (server-side MCP client) + endpoint `/v1/fa/...`.
-> Đây là hạng mục CHỜ QUYẾT ĐỊNH — chưa xây.
+Chi tiết bridge (`market_data/providers/fa/tcbs_mcp.py`):
+- **OAuth gateway của TCBS**: client dùng chung `tcinvest` + callback CỐ ĐỊNH
+  `https://mcp.tcbs.com.vn/callback` (không dùng localhost) → bootstrap kiểu **OOB paste**
+  (`mds-tcbs-login`): mở authorize ở trình duyệt bất kỳ, dán URL callback → đổi token. Không cần Claude.
+- **Phiên thường trú**: một worker-task sở hữu 1 kết nối MCP (initialize 1 lần) → call sau ~0.4s
+  (né lỗi anyio cross-task trong FastAPI). Request đi qua queue.
+- **Tự refresh token**: access_token 8h; upstream 401 trả dưới dạng kết quả tool `{raw}` (không
+  phải HTTP 401) → bridge phát hiện, tự refresh + reconnect + retry. Refresh_token **có rotation**
+  → token file ghi-đè mỗi lần, **1 instance/1 token**.
+- **Auto-fallback**: TCBS lỗi → `fa_service` tự chuyển **vnstock** (nhãn `_fallback_from`).
+- **TA**: `/v1/indicators?source=tcbs` dùng `getTechnicalIndicator` của TCBS; mặc định `computed`
+  tự tính đủ bộ (đã cross-check khớp TCBS).
 
 ## Ba quyết định "đơn giản hóa"
 
@@ -51,6 +56,6 @@ Cần một MCP client làm cầu. Hai cách:
 `market_data.router.DataRouter.get(intent, symbol, ...)`:
 - `eod` → VNDirect/SSI công khai (không key) — dùng cho AmiBroker + PTKT của trợ lý
 - `intraday` / `realtime` → SSI FastConnect / DNSE (cần key) — dùng cho bot
-- `fa` → **không** ở router; do TCBS MCP đảm nhận (cách A hoặc B ở trên)
+- `fa` → qua `fa_service` (bridge TCBS + fallback vnstock), endpoint `/v1/fa/*`
 
-Xem trạng thái định tuyến qua `GET /health`.
+Xem trạng thái định tuyến + `fa.authenticated` qua `GET /health`.

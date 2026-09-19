@@ -1,0 +1,174 @@
+# DEPLOYMENT — Triển khai lên thiết bị khác
+
+Hướng dẫn cho **người hoặc agent** deploy `market-data-service` lên một máy mới. Đọc hết mục **[0] Điều bắt buộc phải biết** trước khi làm.
+
+---
+
+## [0] Điều BẮT BUỘC phải biết (đọc trước)
+
+1. **Token TCBS = credential cấp tài khoản.** Ai có file token đều truy cập được dữ liệu TCBS của chủ tài khoản. **Không commit, không gửi qua chat/log, không để công khai.** File nằm ở `~/.mds/tcbs_tokens.json` (hoặc `./data/` khi dùng Docker) — đã được gitignore.
+
+2. **Refresh token CÓ ROTATION.** Mỗi lần làm mới, TCBS cấp token mới và **huỷ token cũ**. Hệ quả:
+   - **CHỈ MỘT instance được dùng MỘT token file.** Chạy 2 nơi cùng một token → chúng vô hiệu hoá lẫn nhau.
+   - Deploy nhiều máy? Mỗi máy phải **bootstrap token riêng** (mỗi máy = một tài khoản đăng nhập, hoặc chấp nhận chỉ 1 máy hoạt động tại một thời điểm).
+   - Access token sống ~8h; service **tự refresh**. Chỉ khi refresh_token chết (lâu không dùng / bị thu hồi) mới cần chạy lại `mds-tcbs-login`.
+
+3. **Python ≤ 3.13** nếu bật vnstock (3.14 fail numpy). Core chạy 3.10+. Docker đã dùng 3.12.
+
+4. **Repo PRIVATE** (`github.com/trieuvan-s/market-data-service`) → clone máy khác cần **Personal Access Token** hoặc **deploy key**.
+
+5. **vnstock/vnai tự ghi vào HOME** (`~/.claude/CLAUDE.md`, `AGENTS.md`). Phải đặt `VNSTOCK_DISABLE_GLOBAL_AGENT=1`, `VNSTOCK_DISABLE_AGENT_SETUP=1`, `VNSTOCK_TELEMETRY=off` (Docker đã set sẵn; native nên set ở môi trường).
+
+---
+
+## [1] Chuẩn bị token TCBS (làm 1 lần, máy nào cũng được)
+
+Bootstrap **không cần chạy trên máy đích** — làm ở bất kỳ máy nào có trình duyệt:
+
+```bash
+# trên máy có trình duyệt, trong repo đã cài đặt:
+mds-tcbs-login
+#  -> in ra URL, mở trình duyệt, đăng nhập TCBS, dán URL callback lại
+#  -> tạo file ~/.mds/tcbs_tokens.json
+```
+
+Sau đó **copy file token** sang máy đích (qua kênh an toàn — USB, scp, secrets manager; KHÔNG qua chat/email thường):
+- Docker: đặt vào `<repo>/data/tcbs_tokens.json`
+- Native: đặt vào `~/.mds/tcbs_tokens.json` (hoặc trỏ `MDS_TCBS_TOKEN_FILE`)
+
+> Nếu máy đích có trình duyệt, có thể chạy thẳng `mds-tcbs-login` trên đó thay vì copy.
+
+---
+
+## [2] Cách A — Docker (khuyến nghị)
+
+```bash
+git clone https://github.com/trieuvan-s/market-data-service   # cần PAT/deploy key (repo private)
+cd market-data-service
+
+mkdir -p data
+cp /đường/dẫn/tcbs_tokens.json data/                          # token (mục [1])
+
+docker compose up -d --build                                  # chạy nền, restart unless-stopped
+curl http://localhost:8000/health                             # kiểm tra: fa.authenticated=true
+```
+
+- `docker-compose.yml` đã set: guard vnai, `MDS_TCBS_TOKEN_FILE=/data/tcbs_tokens.json`, volume `./data:/data`, `restart: unless-stopped`.
+- Đổi nguồn giá: sửa `MDS_PROVIDERS` trong compose (vd `vndirect,ssi,vnstock`).
+- Tắt: `docker compose down`. Log: `docker compose logs -f`.
+
+---
+
+## [3] Cách B — Windows native (không Docker)
+
+```powershell
+git clone https://github.com/trieuvan-s/market-data-service
+cd market-data-service
+py -3.12 -m venv .venv312
+.venv312\Scripts\pip install -r requirements.txt
+.venv312\Scripts\pip install -e ".[fa-vnstock]"          # nếu cần vnstock
+
+# token: đặt vào %USERPROFILE%\.mds\tcbs_tokens.json  (hoặc chạy .venv312\Scripts\mds-tcbs-login.exe)
+
+powershell -ExecutionPolicy Bypass -File surfaces\api\start_daemon.ps1        # chạy nền
+#   log ở logs\daemon.log ; tắt: surfaces\api\stop_daemon.ps1
+```
+
+Muốn tự chạy khi đăng nhập Windows: tạo shortcut `start_daemon.ps1` vào `shell:startup`, hoặc đăng ký Task Scheduler "At log on".
+
+---
+
+## [4] Cách C — Linux native (systemd)
+
+```bash
+git clone https://github.com/trieuvan-s/market-data-service && cd market-data-service
+python3.12 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt && pip install -e ".[fa-vnstock]"
+mkdir -p ~/.mds && cp /path/tcbs_tokens.json ~/.mds/
+```
+`/etc/systemd/system/market-data.service`:
+```ini
+[Unit]
+Description=market-data-service
+After=network-online.target
+[Service]
+WorkingDirectory=/opt/market-data-service
+Environment=PYTHONPATH=/opt/market-data-service/src
+Environment=VNSTOCK_DISABLE_GLOBAL_AGENT=1
+Environment=VNSTOCK_DISABLE_AGENT_SETUP=1
+Environment=VNSTOCK_TELEMETRY=off
+Environment=MDS_PROVIDERS=vndirect,ssi,vnstock
+ExecStart=/opt/market-data-service/.venv/bin/uvicorn market_data.api:app --host 0.0.0.0 --port 8000
+Restart=always
+[Install]
+WantedBy=multi-user.target
+```
+```bash
+sudo systemctl enable --now market-data
+```
+
+---
+
+## [5] Checklist verify sau deploy
+
+```bash
+curl -s http://<host>:8000/health
+```
+- [ ] `"status":"ok"` và `routing.eod.providers` có nguồn mong muốn
+- [ ] `"fa":{"authenticated":true}`  → TCBS token OK
+- [ ] `GET /v1/indicators/FPT` trả đủ `ma*/ema*/rsi14/macd/adx14/stoch_k`
+- [ ] `GET /v1/fa/ratios/FPT` trả `result:[...]` (không phải `{raw:...}` → nếu raw = token hỏng)
+- [ ] `GET /v1/fa/ratios/FPT?source=vnstock` trả `_source:"vnstock"` (dự phòng OK)
+
+---
+
+## [6] Vận hành
+
+| Việc | Cách |
+|---|---|
+| Xem log | Docker: `docker compose logs -f` · Windows: `logs\daemon.log` · Linux: `journalctl -u market-data -f` |
+| Token hết hạn 8h | **Tự refresh**, không cần làm gì |
+| `fa.authenticated=false` hoặc FA trả `{raw:401}` sau refresh | refresh_token đã chết → chạy lại `mds-tcbs-login`, thay token file, restart |
+| Đổi nguồn giá | sửa `MDS_PROVIDERS` rồi restart |
+| Tắt vnstock fallback | `MDS_FA_AUTO_FALLBACK=0` |
+
+---
+
+## [7] Sự cố thường gặp
+
+| Triệu chứng | Nguyên nhân | Xử lý |
+|---|---|---|
+| FA trả `{"raw":"...401..."}` | Token hết hạn/không hợp lệ | Đợi tự refresh; nếu vẫn → `mds-tcbs-login` lại |
+| FA tự nhảy sang `_source:vnstock` | TCBS lỗi + auto-fallback bật | Kiểm token TCBS; hoặc chấp nhận dữ liệu vnstock |
+| `pip install vnstock` fail (numpy) | Python 3.14 | Dùng Python ≤3.13 / Docker |
+| Xuất hiện `~/.claude/CLAUDE.md` lạ | vnai chưa bị chặn | Set `VNSTOCK_DISABLE_*`; xoá file; chạy vnstock trong Docker |
+| `/v1/intraday` trả 503 | Chưa có key SSI/DNSE | Điền `MDS_SSI_*`/`MDS_DNSE_*` (tính năng chưa bật) |
+| Giá AmiBroker sai 1000 lần | Lệch đơn vị | `--multiplier 1000` / `MDS_PRICE_MULTIPLIER=1000` |
+| clone repo bị từ chối | Repo private | Dùng PAT/deploy key |
+
+---
+
+## [8] Thông báo cho Hermes-Lead / DeepSeek worker
+
+Đưa cho worker khối cấu hình (worker chỉ gọi HTTP, KHÔNG đụng OAuth):
+
+```
+SERVICE_BASE_URL = http://<host>:8000
+Kiểm tra sẵn sàng:  GET /health  -> {"fa":{"authenticated":true}}
+TA:   GET /v1/indicators/{symbol}?days=400
+FA:   GET /v1/fa/{overview,ratios,income,balance,cashflow,rating}/{symbol}
+Giá:  GET /v1/data?symbol={symbol}&intent=eod&days=40
+Lỗi:  503=TCBS chưa login · 502=lỗi TCBS tạm thời (thử ?source=vnstock) · 404=không có dữ liệu
+```
+
+Tool-spec JSON đầy đủ + client Python + prompt mẫu: **[technical-agent.md](technical-agent.md)**.
+
+---
+
+## [9] Checklist bảo mật
+
+- [ ] Token file quyền hạn chế (chỉ user chạy service đọc được), KHÔNG trong repo
+- [ ] `VNSTOCK_DISABLE_*` đã set (không để vnai ghi HOME)
+- [ ] Chỉ **1 instance** dùng 1 token TCBS
+- [ ] Nếu mở API ra mạng: đặt sau reverse-proxy + auth/firewall (API hiện không có auth riêng)
+- [ ] Không log/echo nội dung token
