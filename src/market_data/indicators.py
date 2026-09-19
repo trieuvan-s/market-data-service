@@ -72,6 +72,69 @@ def bollinger(closes: Sequence[float], period: int = 20, mult: float = 2.0):
     return mid, mid + mult * sd, mid - mult * sd
 
 
+def stochastic(bars: Sequence[Bar], k_period: int = 14, d_period: int = 3):
+    """Stochastic %K (nhanh) và %D = SMA(%K, d). Trả (%K, %D)."""
+    if len(bars) < k_period + d_period - 1:
+        return None, None
+    ks: List[float] = []
+    for i in range(k_period - 1, len(bars)):
+        window = bars[i - k_period + 1:i + 1]
+        hh = max(b.high for b in window)
+        ll = min(b.low for b in window)
+        rng = hh - ll
+        ks.append(100.0 * (bars[i].close - ll) / rng if rng else 50.0)
+    if len(ks) < d_period:
+        return (ks[-1] if ks else None), None
+    return ks[-1], sum(ks[-d_period:]) / d_period
+
+
+def _wilder(vals: Sequence[float], period: int) -> List[float]:
+    """Làm mượt Wilder (dùng cho ADX): tổng đầu tiên rồi trượt."""
+    if len(vals) < period:
+        return []
+    sm = [sum(vals[:period])]
+    for i in range(period, len(vals)):
+        sm.append(sm[-1] - sm[-1] / period + vals[i])
+    return sm
+
+
+def adx(bars: Sequence[Bar], period: int = 14) -> Optional[float]:
+    """Average Directional Index (Wilder)."""
+    if len(bars) < 2 * period:
+        return None
+    trs: List[float] = []
+    plus_dm: List[float] = []
+    minus_dm: List[float] = []
+    for i in range(1, len(bars)):
+        h, l, pc = bars[i].high, bars[i].low, bars[i - 1].close
+        ph, pl = bars[i - 1].high, bars[i - 1].low
+        trs.append(max(h - l, abs(h - pc), abs(l - pc)))
+        up, dn = h - ph, pl - l
+        plus_dm.append(up if (up > dn and up > 0) else 0.0)
+        minus_dm.append(dn if (dn > up and dn > 0) else 0.0)
+    str_ = _wilder(trs, period)
+    sp = _wilder(plus_dm, period)
+    sm = _wilder(minus_dm, period)
+    if not str_:
+        return None
+    dxs: List[float] = []
+    for i in range(len(str_)):
+        tr = str_[i]
+        if tr == 0:
+            dxs.append(0.0)
+            continue
+        pdi = 100.0 * sp[i] / tr
+        mdi = 100.0 * sm[i] / tr
+        denom = pdi + mdi
+        dxs.append(100.0 * abs(pdi - mdi) / denom if denom else 0.0)
+    if len(dxs) < period:
+        return sum(dxs) / len(dxs) if dxs else None
+    adx_val = sum(dxs[:period]) / period
+    for i in range(period, len(dxs)):
+        adx_val = (adx_val * (period - 1) + dxs[i]) / period
+    return adx_val
+
+
 def atr(bars: Sequence[Bar], period: int = 14) -> Optional[float]:
     if len(bars) < period + 1:
         return None
@@ -108,8 +171,18 @@ def snapshot(symbol: str, source: str, bars: Sequence[Bar]) -> IndicatorSnapshot
         macd=_r(m), macd_signal=_r(sig), macd_hist=_r(hist),
         bb_mid=_r(mid), bb_upper=_r(up), bb_lower=_r(low),
         atr14=_r(atr(bars, 14)),
+        adx14=_r(adx(bars, 14)),
+        stoch_k=_r(_stoch_k(bars)), stoch_d=_r(_stoch_d(bars)),
         vol_avg20=_r(sum(vols[-20:]) / 20) if len(vols) >= 20 else None,
     )
+
+
+def _stoch_k(bars):
+    return stochastic(bars)[0]
+
+
+def _stoch_d(bars):
+    return stochastic(bars)[1]
 
 
 def _r(x: Optional[float], nd: int = 4) -> Optional[float]:

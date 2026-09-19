@@ -23,6 +23,12 @@ Tự nhận Bank/NonBank theo `companyType`. Có cache (TTL mặc định 6h). C
 
 **Nguồn phụ vnstock:** thêm `?source=vnstock` vào các endpoint FA để lấy từ vnstock thay TCBS (shape khác, bọc trong `{_source, kind, data}`; bản community giới hạn 4 kỳ). Giá qua vnstock: đặt `MDS_PROVIDERS=vndirect,ssi,vnstock`. vnstock cần cài extra `pip install .[fa-vnstock]` (Python ≤3.13) + đã tự chặn vnai ghi cấu hình.
 
+**Auto-fallback FA:** khi TCBS lỗi/hết hạn, endpoint FA **tự chuyển vnstock** (gắn nhãn `_fallback_from`); tắt bằng `MDS_FA_AUTO_FALLBACK=0`. Bridge **tự refresh token** khi access_token hết hạn (8h) — trong suốt với worker.
+
+### Chỉ báo kỹ thuật `/v1/indicators/{sym}`
+- `source=computed` (mặc định): **tự tính đủ bộ** — SMA & EMA (10/20/50/100/200), Bollinger, MACD, RSI, ATR, **ADX, Stochastic %K/%D**. Đã cross-check khớp TCBS.
+- `source=tcbs`: dùng bộ precomputed của TCBS (SMA5/20, BB, MACD, RSI, ADX, Stochastic).
+
 ## Cách 1 — Gọi HTTP trực tiếp (mọi ngôn ngữ)
 Service chạy tại `http://<host>:8000`. Agent gọi:
 

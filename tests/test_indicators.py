@@ -53,6 +53,31 @@ def test_atr_positive():
     assert a is not None and a > 0
 
 
+def test_stochastic_range_and_uptrend():
+    up = _bars([float(i) for i in range(1, 40)])
+    k, d = ind.stochastic(up)
+    assert k is not None and 0 <= k <= 100 and 0 <= d <= 100
+    assert k > 80  # tăng đơn điệu -> %K sát 100
+    assert ind.stochastic(_bars([1.0, 2.0])) == (None, None)  # thiếu dữ liệu
+
+
+def test_adx_range_and_trend_strength():
+    strong = _bars([float(i) for i in range(1, 60)])         # tăng mạnh, đều
+    choppy = _bars([50 + (i % 2) for i in range(60)])         # dập dình
+    a_strong = ind.adx(strong, 14)
+    a_choppy = ind.adx(choppy, 14)
+    assert a_strong is not None and 0 <= a_strong <= 100
+    assert a_choppy is not None and 0 <= a_choppy <= 100
+    assert a_strong > a_choppy  # trend mạnh -> ADX cao hơn dập dình
+    assert ind.adx(_bars([1.0, 2.0, 3.0]), 14) is None  # thiếu dữ liệu
+
+
+def test_snapshot_has_adx_stoch():
+    snap = ind.snapshot("X", "vndirect", _bars([float(i) for i in range(1, 60)]))
+    assert snap.adx14 is not None
+    assert snap.stoch_k is not None and snap.stoch_d is not None
+
+
 def test_snapshot_fields():
     snap = ind.snapshot("FPT", "vndirect", _bars([float(i) for i in range(1, 260)]))
     assert snap.symbol == "FPT"

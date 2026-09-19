@@ -62,4 +62,7 @@ class IndicatorSnapshot(BaseModel):
     bb_upper: Optional[float] = None
     bb_lower: Optional[float] = None
     atr14: Optional[float] = None
+    adx14: Optional[float] = None
+    stoch_k: Optional[float] = None
+    stoch_d: Optional[float] = None
     vol_avg20: Optional[float] = None

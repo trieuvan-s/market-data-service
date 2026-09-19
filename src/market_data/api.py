@@ -6,6 +6,7 @@ from typing import List
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import PlainTextResponse
+from starlette.concurrency import run_in_threadpool
 
 import time
 
@@ -100,13 +101,24 @@ def ohlcv(symbol: str, days: int = Query(40, ge=1, le=3650),
                          source=src, count=len(bars), bars=bars)
 
 
-@app.get("/v1/indicators/{symbol}", response_model=IndicatorSnapshot)
-def indicators(symbol: str, days: int = Query(400, ge=30, le=3650)) -> IndicatorSnapshot:
-    """Latest technical indicators — the endpoint the technical-agent consumes."""
-    bars, src = get_service().get_ohlcv(symbol, days=days)
-    if not bars:
+@app.get("/v1/indicators/{symbol}")
+async def indicators(symbol: str, days: int = Query(400, ge=30, le=3650),
+                     source: str = "computed"):
+    """Chỉ báo kỹ thuật. source=computed (mặc định, đầy đủ SMA/EMA/RSI/MACD/BB/ATR/ADX/Stoch
+    tự tính) hoặc source=tcbs (precomputed từ TCBS)."""
+    if source == "tcbs":
+        return await _fa(get_fa_service().technical(symbol))
+
+    def _compute():
+        bars, src = get_service().get_ohlcv(symbol, days=days)
+        if not bars:
+            return None
+        return ind.snapshot(symbol.upper(), src, bars)
+
+    snap = await run_in_threadpool(_compute)
+    if snap is None:
         raise HTTPException(status_code=404, detail=f"No data for {symbol}")
-    return ind.snapshot(symbol.upper(), src, bars)
+    return snap
 
 
 @app.get("/v1/export/amibroker", response_class=PlainTextResponse)

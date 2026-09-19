@@ -183,19 +183,56 @@ class TCBSBridge:
             err, self._start_err, self._worker = self._start_err, None, None
             raise err
 
+    @staticmethod
+    def _is_auth_error(result: Any) -> bool:
+        """TCBS trả lỗi upstream 401 DƯỚI DẠNG kết quả tool {raw:...} (không phải HTTP 401)."""
+        if isinstance(result, dict):
+            raw = result.get("raw")
+            if isinstance(raw, str) and ("401" in raw or "Unauthorized" in raw):
+                return True
+        return False
+
+    async def _refresh_token(self) -> None:
+        """Refresh access_token bằng refresh_token (TCBS có rotation -> lưu token mới)."""
+        tokens = await self.storage.get_tokens()
+        if not tokens or not tokens.refresh_token:
+            raise NotAuthenticated("Không có refresh_token. Chạy: mds-tcbs-login")
+        async with httpx.AsyncClient(timeout=25, headers={"User-Agent": _BROWSER_UA}) as c:
+            r = await c.post(settings.tcbs_token_url, data={
+                "grant_type": "refresh_token", "refresh_token": tokens.refresh_token,
+                "client_id": settings.tcbs_client_id, "client_secret": settings.tcbs_client_secret,
+            }, headers={"Content-Type": "application/x-www-form-urlencoded"})
+        if r.status_code != 200:
+            raise NotAuthenticated(f"Refresh thất bại HTTP {r.status_code}. Chạy lại: mds-tcbs-login")
+        j = r.json()
+        await self.storage.set_tokens(OAuthToken(
+            access_token=j["access_token"], token_type=j.get("token_type", "Bearer"),
+            expires_in=j.get("expires_in"),
+            refresh_token=j.get("refresh_token", tokens.refresh_token), scope=j.get("scope")))
+
     async def _submit(self, name: str, args: Optional[dict] = None) -> Any:
-        for attempt in range(2):  # tái kết nối 1 lần nếu phiên vừa chết
+        for attempt in range(2):
             await self._ensure_worker()
             fut: asyncio.Future = asyncio.get_event_loop().create_future()
             await self._queue.put((name, args, fut))  # type: ignore[union-attr]
             try:
-                return await fut
+                result = await fut
             except NotAuthenticated:
                 raise
-            except Exception:  # noqa: BLE001
-                self._worker = None  # buộc tái lập ở vòng sau
+            except Exception:  # noqa: BLE001 - phiên chết -> tái lập vòng sau
+                self._worker = None
                 if attempt == 1:
                     raise
+                continue
+            # Token hết hạn (upstream 401 trong kết quả) -> refresh + tái kết nối rồi thử lại 1 lần
+            if self._is_auth_error(result):
+                if attempt == 0:
+                    with contextlib.suppress(Exception):
+                        await self._refresh_token()
+                    await self.aclose()
+                    continue
+                raise NotAuthenticated("TCBS 401 sau khi refresh — chạy lại mds-tcbs-login")
+            return result
 
     async def list_tools(self) -> list[str]:
         return await self._submit("__list__")
