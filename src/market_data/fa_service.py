@@ -56,6 +56,14 @@ class FAService:
         ov = await self.overview(symbol)
         return isinstance(ov, dict) and ov.get("companyType") == "NH"
 
+    def _vnstock(self, symbol: str, kind: str, period: str) -> Any:
+        """Nguồn phụ vnstock (shape khác TCBS -> bọc nhãn _source)."""
+        from .providers.fa import vnstock_provider as vns
+        if not vns.available():
+            raise RuntimeError("vnstock chưa cài (pip install .[fa-vnstock] trên Python <=3.13)")
+        data = vns.fa(symbol, kind, period)
+        return {"_source": "vnstock", "symbol": symbol.upper(), "kind": kind, "data": data}
+
     async def _statement(self, kind: str, symbol: str, period: str,
                          from_year: Optional[int]) -> Any:
         symbol = symbol.upper()
@@ -68,26 +76,36 @@ class FAService:
             args["fromYear"] = from_year
         return await self._tool(tool, args, f"{kind}:{symbol}:{yearly}:{from_year}")
 
-    # ----- public -----
-    async def overview(self, symbol: str) -> Any:
+    # ----- public (source="tcbs" chính, "vnstock" phụ) -----
+    async def overview(self, symbol: str, source: str = "tcbs") -> Any:
         symbol = symbol.upper()
+        if source == "vnstock":
+            return self._vnstock(symbol, "overview", "year")
         return await self._tool("tcinvest-getTickerOverview", {"ticker": symbol},
                                 f"ov:{symbol}")
 
     async def ratios(self, symbol: str, period: str = "year",
-                     from_year: Optional[int] = None) -> Any:
+                     from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+        if source == "vnstock":
+            return self._vnstock(symbol, "ratio", period)
         return await self._statement("FinancialRatio", symbol, period, from_year)
 
     async def income(self, symbol: str, period: str = "year",
-                     from_year: Optional[int] = None) -> Any:
+                     from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+        if source == "vnstock":
+            return self._vnstock(symbol, "income", period)
         return await self._statement("IncomeStatement", symbol, period, from_year)
 
     async def balance(self, symbol: str, period: str = "year",
-                      from_year: Optional[int] = None) -> Any:
+                      from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+        if source == "vnstock":
+            return self._vnstock(symbol, "balance", period)
         return await self._statement("BalanceSheet", symbol, period, from_year)
 
     async def cashflow(self, symbol: str, period: str = "year",
-                       from_year: Optional[int] = None) -> Any:
+                       from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+        if source == "vnstock":
+            return self._vnstock(symbol, "cashflow", period)
         return await self._statement("CashFlow", symbol, period, from_year)
 
     async def rating(self, symbol: str, ftype: str = "TICKER") -> Any:

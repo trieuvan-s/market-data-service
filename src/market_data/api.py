@@ -47,28 +47,28 @@ def health() -> dict:
 
 # ---- FA endpoints (Technical agent gọi; nguồn = TCBS MCP qua bridge) ----
 @app.get("/v1/fa/overview/{symbol}")
-async def fa_overview(symbol: str):
-    return await _fa(get_fa_service().overview(symbol))
+async def fa_overview(symbol: str, source: str = "tcbs"):
+    return await _fa(get_fa_service().overview(symbol, source))
 
 
 @app.get("/v1/fa/ratios/{symbol}")
-async def fa_ratios(symbol: str, period: str = "year", from_year: int = 0):
-    return await _fa(get_fa_service().ratios(symbol, period, from_year or None))
+async def fa_ratios(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
+    return await _fa(get_fa_service().ratios(symbol, period, from_year or None, source))
 
 
 @app.get("/v1/fa/income/{symbol}")
-async def fa_income(symbol: str, period: str = "year", from_year: int = 0):
-    return await _fa(get_fa_service().income(symbol, period, from_year or None))
+async def fa_income(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
+    return await _fa(get_fa_service().income(symbol, period, from_year or None, source))
 
 
 @app.get("/v1/fa/balance/{symbol}")
-async def fa_balance(symbol: str, period: str = "year", from_year: int = 0):
-    return await _fa(get_fa_service().balance(symbol, period, from_year or None))
+async def fa_balance(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
+    return await _fa(get_fa_service().balance(symbol, period, from_year or None, source))
 
 
 @app.get("/v1/fa/cashflow/{symbol}")
-async def fa_cashflow(symbol: str, period: str = "year", from_year: int = 0):
-    return await _fa(get_fa_service().cashflow(symbol, period, from_year or None))
+async def fa_cashflow(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
+    return await _fa(get_fa_service().cashflow(symbol, period, from_year or None, source))
 
 
 @app.get("/v1/fa/rating/{symbol}")

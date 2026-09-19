@@ -21,6 +21,8 @@ Tài liệu để một **agent phân tích kỹ thuật** lấy dữ liệu t�
 
 Tự nhận Bank/NonBank theo `companyType`. Có cache (TTL mặc định 6h). Chưa đăng nhập TCBS → HTTP 503 (chạy `mds-tcbs-login`). Chi tiết bridge/OAuth: [ARCHITECTURE.md](ARCHITECTURE.md).
 
+**Nguồn phụ vnstock:** thêm `?source=vnstock` vào các endpoint FA để lấy từ vnstock thay TCBS (shape khác, bọc trong `{_source, kind, data}`; bản community giới hạn 4 kỳ). Giá qua vnstock: đặt `MDS_PROVIDERS=vndirect,ssi,vnstock`. vnstock cần cài extra `pip install .[fa-vnstock]` (Python ≤3.13) + đã tự chặn vnai ghi cấu hình.
+
 ## Cách 1 — Gọi HTTP trực tiếp (mọi ngôn ngữ)
 Service chạy tại `http://<host>:8000`. Agent gọi:
 
