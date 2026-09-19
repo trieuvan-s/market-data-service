@@ -34,3 +34,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# vnstock/vnai tự sinh — chỉ thị AI, KHÔNG dùng
+AGENTS.md
