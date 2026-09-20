@@ -1,0 +1,60 @@
+=====================================================================
+  MARKET-DATA-SERVICE — Ⓐ EOD LIVE DAEMON (thay the Metakit)
+=====================================================================
+
+Daemon nay poll gia LIEN TUC trong phien giao dich (mac dinh moi 60s),
+cap nhat nen NGAY dang hinh thanh, roi (tuy chon) tu nap vao AmiBroker.
+KHONG can tai khoan/API key.
+
+BUOC 1 (KHUYEN NGHI) — Kiem tra AN TOAN truoc khi dung that
+---------------------------------------------------------------------
+  Start Menu > market-data-service > "Kiem tra OLE Import (an toan)"
+  - Nhap duong dan AmiBroker Database cua ban (vd
+    E:\Fireant_Database\AmiBroker) khi duoc hoi.
+  - Cong cu se dung MA AO (khong co that) de test toan bo pipeline:
+    lay gia that -> ghi CSV -> nap qua OLE -> doc lai xac nhan khop.
+  - KHONG dung bat ky du lieu that nao cua ban. An toan tuyet doi.
+  - Thay dong "[HOAN TAT]" la pipeline hoat dong dung.
+
+BUOC 2 — Bat EOD Live Daemon (o che do AN TOAN, CHUA tu nap AmiBroker)
+---------------------------------------------------------------------
+  Start Menu > market-data-service > "Bat EOD Live Daemon"
+  - Mac dinh CHUA tu nap AmiBroker (auto-import = TAT) — chi kiem tra
+    daemon chay dung, khong dong gi vao du lieu that cua ban.
+  - Xem log tai: <thu muc cai dat>\logs\eod.log
+
+BUOC 3 (TUY CHON) — Bat tu nap AmiBroker that
+---------------------------------------------------------------------
+  ⚠️ QUAN TRONG: gia lay ve theo don vi NGHIN DONG (vd FPT = 74.5).
+  Neu DB AmiBroker cua ban luu theo DON VI DONG (vd 74500), phai
+  chinh multiplier truoc khi bat, neu khong se GHI SAI GIA.
+
+  Mo file: <thu muc cai dat>\eod\MarketDataEODDaemon\start_eod_daemon.bat
+  (hoac file start_eod_daemon.bat o thu muc goc cai dat), sua 2 dong:
+
+      set AUTOIMPORT=1
+      set DBPATH=E:\Fireant_Database\AmiBroker
+
+  Neu don vi gia la DONG (khong phai nghin dong), tao file
+  "settings.env" canh MarketDataEODDaemon.exe voi noi dung:
+
+      MDS_PRICE_MULTIPLIER=1000
+
+  KHUYEN NGHI: backup thu muc AmiBroker Database truoc khi bat lan dau.
+  Thu nghiem voi 1 ma truoc (dung file eod_live_daemon voi --only) neu
+  ban rành dong lenh, hoac lien he Own de duoc ho tro.
+
+BUOC 4 — Tat Service (khi can)
+---------------------------------------------------------------------
+  Start Menu > market-data-service > "Tat EOD Live Daemon"
+
+=====================================================================
+  GIO GIAO DICH (mac dinh, co the chinh qua settings.env)
+=====================================================================
+  Sang: 09:00 - 11:30      Chieu: 13:00 - 15:00 (gom ATC)
+  Ngoai gio nay daemon tu ngu, khong ton tai nguyen.
+
+=====================================================================
+  CAN HO TRO?
+=====================================================================
+  Lien he Own / doc them: docs/DEPLOYMENT.md trong repo market-data-service.

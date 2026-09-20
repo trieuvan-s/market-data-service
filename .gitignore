@@ -41,3 +41,9 @@ desktop.ini
 
 # vnstock/vnai tự sinh — chỉ thị AI, KHÔNG dùng
 AGENTS.md
+
+# Packaging build artifacts (build lại bằng packaging/build_exes.ps1 + ISCC)
+packaging/dist/
+packaging/build/
+packaging/spec/
+packaging/innosetup/Output/

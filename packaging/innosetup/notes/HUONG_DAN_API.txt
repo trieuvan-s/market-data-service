@@ -1,0 +1,68 @@
+=====================================================================
+  MARKET-DATA-SERVICE — API SERVICE (FA + TA cho AI agent)
+=====================================================================
+
+BUOC 1 — Dang nhap TCBS (chi 1 lan, can de lay du lieu FA)
+---------------------------------------------------------------------
+  Start Menu > market-data-service > "Dang nhap TCBS (1 lan)"
+  - Se in ra 1 duong dan (URL). Mo URL do trong TRINH DUYET BAT KY.
+  - Dang nhap tai khoan TCBS cua ban.
+  - Sau khi dang nhap, trinh duyet se chuyen sang mot trang bao loi
+    "khong the truy cap" — DAY LA BINH THUONG. Copy TOAN BO duong dan
+    (URL) tren thanh dia chi luc do.
+  - Dan URL do vao cua so dang chay, nhan Enter.
+  - Thay dong "[OK] Dang nhap TCBS thanh cong" la xong.
+
+  (Neu KHONG co tai khoan TCBS: bo qua buoc nay, dung nguon vnstock
+   thay the — xem phan "NGUON DU LIEU" ben duoi.)
+
+BUOC 2 — Bat API Service
+---------------------------------------------------------------------
+  Start Menu > market-data-service > "Bat API Service"
+  - Service chay NEN, dia chi: http://localhost:8000
+  - Kiem tra: mo trinh duyet toi http://localhost:8000/health
+    -> thay {"status":"ok", ...} la thanh cong.
+
+BUOC 3 — Tat Service (khi can)
+---------------------------------------------------------------------
+  Start Menu > market-data-service > "Tat API Service"
+
+=====================================================================
+  ENDPOINT CHINH (cho Technical/Analyst agent goi qua HTTP)
+=====================================================================
+  GET /health                          - trang thai (kiem tra fa.authenticated)
+  GET /v1/indicators/{ma}?days=400     - chi bao ky thuat (MA/EMA/RSI/MACD/ADX/Stochastic...)
+  GET /v1/fa/overview/{ma}             - ho so doanh nghiep
+  GET /v1/fa/ratios/{ma}?period=year   - chi so tai chinh (P/E, ROE, EPS...)
+  GET /v1/fa/income|balance|cashflow/{ma}
+  GET /v1/fa/rating/{ma}?ftype=TICKER
+
+  Vi du: http://localhost:8000/v1/indicators/FPT
+
+=====================================================================
+  NGUON DU LIEU FA
+=====================================================================
+  - Mac dinh: TCBS (can dang nhap - Buoc 1). Day du nhat.
+  - Thay the: them "?source=vnstock" vao URL de dung vnstock thay
+    TCBS (vd http://localhost:8000/v1/fa/ratios/FPT?source=vnstock).
+    Can da chon cai them "vnstock" luc setup. Gioi han: chi 4 ky gan
+    nhat (ban mien phi cua vnstock).
+  - Neu ca hai deu duoc cai: khi TCBS loi, service TU DONG chuyen
+    sang vnstock (khong can lam gi them).
+
+=====================================================================
+  CAU HINH (tuy chon)
+=====================================================================
+  Tao file "settings.env" ngay canh MarketDataAPI.exe (trong thu muc
+  api\MarketDataAPI\) de chinh cau hinh, vi du:
+
+      MDS_FA_CACHE_TTL=21600
+      MDS_FA_AUTO_FALLBACK=1
+
+  Xem day du bien cau hinh trong tai lieu du an (README.md / .env.example).
+
+=====================================================================
+  CAN HO TRO?
+=====================================================================
+  Lien he Own / doc them: docs/DEPLOYMENT.md, docs/technical-agent.md
+  trong repo market-data-service.
