@@ -1,5 +1,5 @@
 =====================================================================
-  MARKET-DATA-SERVICE — Ⓐ EOD LIVE DAEMON (thay the Metakit)
+  MARKET-DATA-SERVICE — EOD DATA (thay the Metakit)
 =====================================================================
 
 Daemon nay poll gia LIEN TUC trong phien giao dich (mac dinh moi 60s),
