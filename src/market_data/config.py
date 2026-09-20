@@ -8,6 +8,22 @@ from typing import List
 
 _ROOT = Path(__file__).resolve().parents[2]
 
+# Bản đóng gói .exe (PyInstaller) có bố cục khác hẳn source tree, nên MỌI đường dẫn mặc
+# định phải phân theo 3 loại — trộn lẫn sẽ vỡ khi frozen (đã xác nhận thực nghiệm: symbols
+# mặc định "biến mất" nếu dùng _ROOT thẳng cho tài nguyên bundle):
+#   1) Tài nguyên ĐÓNG GÓI SẴN, chỉ đọc (vd symbols/all.txt, import_amibroker.js)
+#      -> frozen: sys._MEIPASS (nơi --add-data giải nén vào, dạng "<exe>/_internal/...")
+#      -> dev:    _ROOT (chạy từ source)
+#   2) Config NGƯỜI DÙNG TỰ CHỈNH (settings.env) -> luôn cạnh chính file .exe, dễ tìm/sửa
+#   3) Output GHI RA lúc chạy (export/, logs/) -> cũng cạnh file .exe (không ghi vào
+#      _internal — thư mục đó coi như chỉ-đọc, có thể bị ghi đè khi cập nhật bản cài)
+if getattr(sys, "frozen", False):
+    _BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(sys.executable).resolve().parent))
+    _EXE_DIR = Path(sys.executable).resolve().parent
+else:
+    _BUNDLE_DIR = _ROOT
+    _EXE_DIR = _ROOT
+
 
 def _load_dotenv_files() -> None:
     """Tự đọc file cấu hình KEY=VALUE (không cần thư viện `dotenv`).
@@ -18,13 +34,13 @@ def _load_dotenv_files() -> None:
       1. `settings.env` cạnh file .exe đang chạy (bản đóng gói)
       2. `.env` ở gốc repo (bản chạy từ source, dev)
     """
-    candidates = []
-    if getattr(sys, "frozen", False):  # đang chạy dưới dạng .exe (PyInstaller)
-        candidates.append(Path(sys.executable).resolve().parent / "settings.env")
-    candidates.append(Path.cwd() / "settings.env")
-    candidates.append(Path.cwd() / ".env")
-    candidates.append(_ROOT / "settings.env")
-    candidates.append(_ROOT / ".env")
+    candidates = [
+        _EXE_DIR / "settings.env",   # cạnh .exe khi đóng gói, = _ROOT khi chạy từ source
+        Path.cwd() / "settings.env",
+        Path.cwd() / ".env",
+        _ROOT / "settings.env",
+        _ROOT / ".env",
+    ]
 
     for path in candidates:
         if not path.is_file():
@@ -47,10 +63,9 @@ def _add_vnstock_addon_to_path() -> None:
     thêm lúc setup, installer `pip install --target=<exe_dir>\\vnstock_addon vnstock`
     vào một thư mục RIÊNG cạnh exe. Ở đây chỉ cần thêm thư mục đó vào sys.path để
     `import vnstock` (vốn đã lazy-import trong vnstock_provider.py) tìm thấy được."""
-    if getattr(sys, "frozen", False):
-        addon = Path(sys.executable).resolve().parent / "vnstock_addon"
-        if addon.is_dir() and str(addon) not in sys.path:
-            sys.path.insert(0, str(addon))
+    addon = _EXE_DIR / "vnstock_addon"
+    if addon.is_dir() and str(addon) not in sys.path:
+        sys.path.insert(0, str(addon))
     extra = os.getenv("MDS_VNSTOCK_ADDON_PATH", "")
     if extra and extra not in sys.path and Path(extra).is_dir():
         sys.path.insert(0, extra)
@@ -82,12 +97,14 @@ class Settings:
 
     # --- Symbol universe ---
     # A newline/comma file listing tickers; falls back to bundled symbols/all.txt.
-    symbols_file: str = _get("MDS_SYMBOLS_FILE", str(_ROOT / "symbols" / "all.txt"))
+    # Tài nguyên đóng gói sẵn -> đọc từ _BUNDLE_DIR (đúng cả dev lẫn .exe đã đóng gói).
+    symbols_file: str = _get("MDS_SYMBOLS_FILE", str(_BUNDLE_DIR / "symbols" / "all.txt"))
 
     # --- AmiBroker export ---
     # 1.0 => giá theo nghìn đồng (VNDirect gốc). 1000 => đồng. Khớp DB của bạn.
     price_multiplier: float = float(_get("MDS_PRICE_MULTIPLIER", "1.0"))
-    export_dir: str = _get("MDS_EXPORT_DIR", str(_ROOT / "export"))
+    # Output ghi ra lúc chạy -> cạnh .exe (_EXE_DIR), không ghi vào _internal.
+    export_dir: str = _get("MDS_EXPORT_DIR", str(_EXE_DIR / "export"))
 
     # --- EOD live daemon (Ⓐ) — poll trong phiên, cập nhật nến ngày "sống" cho AmiBroker ---
     eod_poll_interval: int = int(_get("MDS_EOD_POLL_INTERVAL", "60"))     # giây, khi thị trường MỞ

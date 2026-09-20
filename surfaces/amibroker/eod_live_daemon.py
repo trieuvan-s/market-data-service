@@ -33,7 +33,13 @@ from market_data.service import get_service       # noqa: E402
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CSV_PATH = os.path.join(settings.export_dir, "amibroker_import.csv")
 _FMT_PATH = os.path.join(settings.export_dir, "vnd.format")
-_JS_PATH = os.path.join(_HERE, "import_amibroker.js")
+# import_amibroker.js là tài nguyên ĐÓNG GÓI SẴN (chỉ đọc). Khi build .exe (PyInstaller),
+# __file__ trỏ vào _internal (nơi --add-data giải nén), KHÁC thư mục chứa .exe — dùng
+# sys._MEIPASS khi frozen để tìm đúng chỗ (đã xác nhận thực nghiệm _HERE sai khi frozen).
+if getattr(sys, "frozen", False):
+    _JS_PATH = os.path.join(getattr(sys, "_MEIPASS", _HERE), "import_amibroker.js")
+else:
+    _JS_PATH = os.path.join(_HERE, "import_amibroker.js")
 
 
 def log(msg: str) -> None:
