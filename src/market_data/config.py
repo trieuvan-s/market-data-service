@@ -2,10 +2,62 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from typing import List
 
 _ROOT = Path(__file__).resolve().parents[2]
+
+
+def _load_dotenv_files() -> None:
+    """Tự đọc file cấu hình KEY=VALUE (không cần thư viện `dotenv`).
+
+    Cần thiết cho bản đóng gói .exe (PyInstaller) — người dùng cuối chạy exe trực
+    tiếp, không có shell/venv để `set` biến môi trường. Ưu tiên biến môi trường OS
+    thật (không ghi đè nếu đã có); nạp theo thứ tự, file sau không ghi đè file trước:
+      1. `settings.env` cạnh file .exe đang chạy (bản đóng gói)
+      2. `.env` ở gốc repo (bản chạy từ source, dev)
+    """
+    candidates = []
+    if getattr(sys, "frozen", False):  # đang chạy dưới dạng .exe (PyInstaller)
+        candidates.append(Path(sys.executable).resolve().parent / "settings.env")
+    candidates.append(Path.cwd() / "settings.env")
+    candidates.append(Path.cwd() / ".env")
+    candidates.append(_ROOT / "settings.env")
+    candidates.append(_ROOT / ".env")
+
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            for raw in path.read_text(encoding="utf-8-sig").splitlines():
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                key, val = key.strip(), val.strip().strip('"').strip("'")
+                if key:
+                    os.environ.setdefault(key, val)
+        except OSError:
+            continue  # file không đọc được -> bỏ qua, không chặn khởi động
+
+
+def _add_vnstock_addon_to_path() -> None:
+    """Bản đóng gói .exe không bundle sẵn vnstock (giữ nhẹ). Nếu người dùng chọn cài
+    thêm lúc setup, installer `pip install --target=<exe_dir>\\vnstock_addon vnstock`
+    vào một thư mục RIÊNG cạnh exe. Ở đây chỉ cần thêm thư mục đó vào sys.path để
+    `import vnstock` (vốn đã lazy-import trong vnstock_provider.py) tìm thấy được."""
+    if getattr(sys, "frozen", False):
+        addon = Path(sys.executable).resolve().parent / "vnstock_addon"
+        if addon.is_dir() and str(addon) not in sys.path:
+            sys.path.insert(0, str(addon))
+    extra = os.getenv("MDS_VNSTOCK_ADDON_PATH", "")
+    if extra and extra not in sys.path and Path(extra).is_dir():
+        sys.path.insert(0, extra)
+
+
+_load_dotenv_files()
+_add_vnstock_addon_to_path()
 
 
 def _get(name: str, default: str) -> str:
