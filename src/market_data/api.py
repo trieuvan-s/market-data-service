@@ -15,6 +15,7 @@ from .config import settings
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
 from .models import IndicatorSnapshot, OHLCVResponse
 from .fa_service import get_fa_service
+from .market_service import BadScope, get_market_service
 from .providers.fa.tcbs_mcp import NotAuthenticated
 from .realtime import RealtimeNotConfigured, get_realtime_provider
 from .router import DataRouter
@@ -30,6 +31,8 @@ async def _fa(coro):
     except NotAuthenticated as e:
         raise HTTPException(status_code=503,
                             detail=f"{e} (chạy mds-tcbs-login rồi khởi động lại)")
+    except BadScope as e:
+        raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001
@@ -83,6 +86,92 @@ async def fa_cashflow(symbol: str, period: str = "year", from_year: int = 0, sou
 @app.get("/v1/fa/rating/{symbol}")
 async def fa_rating(symbol: str, ftype: str = "TICKER"):
     return await _fa(get_fa_service().rating(symbol, ftype))
+
+
+# ---- Market & Sector (TCBS MCP; cache ngắn MDS_MARKET_CACHE_TTL) ----
+def _m():
+    return get_market_service()
+
+
+@app.get("/v1/market/overview")
+async def market_overview(exchange: str = "HOSE"):
+    return await _fa(_m().market_overview(exchange))
+
+
+@app.get("/v1/market/breadth")
+async def market_breadth(exchange: str = "HOSE", days: int = Query(30, ge=0, le=400)):
+    return await _fa(_m().breadth(exchange, "ALL", days))
+
+
+@app.get("/v1/market/foreign")
+async def market_foreign(exchange: str = "HOSE", days: int = Query(30, ge=0, le=400)):
+    return await _fa(_m().foreign(exchange, "ALL", days))
+
+
+@app.get("/v1/market/flow")
+async def market_flow(exchange: str = "HOSE", days: int = Query(30, ge=0, le=400)):
+    return await _fa(_m().flow(exchange, "ALL", days))
+
+
+@app.get("/v1/market/index")
+async def market_index(exchange: str = "HOSE", days: int = Query(0, ge=0)):
+    return await _fa(_m().index(exchange, "ALL", days))
+
+
+@app.get("/v1/market/leaders")
+async def market_leaders(exchange: str = "VN30"):
+    return await _fa(_m().leaders(exchange, "ALL"))
+
+
+@app.get("/v1/market/heatmap")
+async def market_heatmap(exchange: str = "HOSE", limit: int = Query(0, ge=0), sort: str = "mc"):
+    return await _fa(_m().heatmap(exchange, "ALL", limit, sort))
+
+
+@app.get("/v1/sector/list")
+async def sector_list():
+    return await _fa(_m().sector_list())
+
+
+@app.get("/v1/sector/overview")
+async def sector_overview():
+    return await _fa(_m().sector_overview())
+
+
+@app.get("/v1/sector/money-flow")
+async def sector_money_flow(industries: str = "ALL", days: int = Query(30, ge=0, le=400)):
+    """FMI: tỷ trọng GTGD của top-5 mã hút tiền trong ngành. industries = CSV mã ICB."""
+    return await _fa(_m().money_flow(industries, days))
+
+
+@app.get("/v1/sector/{code}/breadth")
+async def sector_breadth(code: str, days: int = Query(30, ge=0, le=400)):
+    return await _fa(_m().breadth("ALL", code, days))
+
+
+@app.get("/v1/sector/{code}/foreign")
+async def sector_foreign(code: str, days: int = Query(30, ge=0, le=400)):
+    return await _fa(_m().foreign("ALL", code, days))
+
+
+@app.get("/v1/sector/{code}/flow")
+async def sector_flow(code: str, days: int = Query(30, ge=0, le=400)):
+    return await _fa(_m().flow("ALL", code, days))
+
+
+@app.get("/v1/sector/{code}/index")
+async def sector_index(code: str, days: int = Query(0, ge=0)):
+    return await _fa(_m().index("ALL", code, days))
+
+
+@app.get("/v1/sector/{code}/leaders")
+async def sector_leaders(code: str):
+    return await _fa(_m().leaders("ALL", code))
+
+
+@app.get("/v1/sector/{code}/heatmap")
+async def sector_heatmap(code: str, limit: int = Query(0, ge=0), sort: str = "mc"):
+    return await _fa(_m().heatmap("ALL", code, limit, sort))
 
 
 @app.get("/v1/symbols")

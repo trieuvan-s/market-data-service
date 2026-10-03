@@ -23,14 +23,14 @@ class _TTLCache:
         v = self._d.get(key)
         if not v:
             return None
-        ts, val = v
-        if time.time() - ts > self.ttl:
+        expiry, val = v
+        if time.time() > expiry:
             self._d.pop(key, None)
             return None
         return val
 
-    def set(self, key: str, val: Any) -> None:
-        self._d[key] = (time.time(), val)
+    def set(self, key: str, val: Any, ttl: Optional[int] = None) -> None:
+        self._d[key] = (time.time() + (self.ttl if ttl is None else ttl), val)
 
 
 class FAService:
@@ -44,12 +44,13 @@ class FAService:
         return bool(self._bridge.storage._data.get("tokens"))
 
     # ----- helper -----
-    async def _tool(self, name: str, args: dict, cache_key: str) -> Any:
+    async def _tool(self, name: str, args: dict, cache_key: str,
+                    ttl: Optional[int] = None) -> Any:
         cached = self._cache.get(cache_key)
         if cached is not None:
             return cached
         result = await self._bridge.call_tool(name, args)
-        self._cache.set(cache_key, result)
+        self._cache.set(cache_key, result, ttl)
         return result
 
     async def _is_bank(self, symbol: str) -> bool:

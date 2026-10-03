@@ -151,6 +151,7 @@ class Settings:
     tcbs_client_id: str = _get("MDS_TCBS_CLIENT_ID", "tcinvest")
     tcbs_client_secret: str = _get("MDS_TCBS_CLIENT_SECRET", "dummy")
     fa_cache_ttl: int = int(_get("MDS_FA_CACHE_TTL", "21600"))  # 6h; FA đổi theo quý
+    market_cache_ttl: int = int(_get("MDS_MARKET_CACHE_TTL", "60"))  # market/sector: đổi liên tục trong phiên
     # Tự chuyển vnstock khi TCBS lỗi/chưa login (FA). 1=bật.
     fa_auto_fallback: bool = _get("MDS_FA_AUTO_FALLBACK", "1") == "1"
 
