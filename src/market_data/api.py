@@ -40,6 +40,10 @@ async def _fa(coro):
 
 app = FastAPI(title=settings.api_title, version=settings.api_version)
 
+from .api_world import router as world_router  # noqa: E402  (sau khi app đã tạo)
+
+app.include_router(world_router)
+
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
@@ -52,9 +56,14 @@ async def _shutdown() -> None:
 @app.get("/health")
 def health() -> dict:
     from .router import describe
+    from .world_service import MARKETS
     return {"status": "ok", "symbols": len(get_service().symbols()),
             "routing": describe(),
-            "fa": {"provider": "tcbs-mcp", "authenticated": get_fa_service().token_present()}}
+            "fa": {"provider": "tcbs-mcp", "authenticated": get_fa_service().token_present()},
+            "world": {"markets": sorted(MARKETS),
+                      "sources": ["yahoo", "sec-edgar", "worldbank", "imf",
+                                  "us-treasury", "ecb", "coingecko"],
+                      "fred_configured": bool(settings.fred_api_key)}}
 
 
 # ---- FA endpoints (Technical agent gọi; nguồn = TCBS MCP qua bridge) ----

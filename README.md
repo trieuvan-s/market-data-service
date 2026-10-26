@@ -8,9 +8,12 @@ Cung cấp **3 nhóm dữ liệu**:
 |---|---|---|---|
 | **Price / TA** (giá EOD + chỉ báo kỹ thuật) | `/v1/indicators`, `/v1/ohlcv`, `/v1/data` | VNDirect + SSI (+ vnstock dự phòng); TA **tự tính** | Không |
 | **FA** (phân tích cơ bản: BCTC, chỉ số, rating) | `/v1/fa/*` | **TCBS MCP** (chính) + vnstock (dự phòng) | TCBS OAuth (1 lần) |
+| **Market / Sector** (độ rộng, ngoại ròng, dòng tiền ngành, heatmap) | `/v1/market/*`, `/v1/sector/*` | **TCBS MCP** (cache ngắn 60s) | TCBS OAuth |
 | **Realtime / intraday** (cho trading bot) | `/v1/intraday`, `/v1/data?intent=realtime` | SSI FastConnect / DNSE | API key (chưa bật) |
 | **Feed AmiBroker** — batch (1 lần) | CLI `mds-fetch` + Task Scheduler | VNDirect + SSI | Không |
 | **Feed AmiBroker** — **Ⓐ live daemon** (poll trong phiên, thay Metakit) | `surfaces/amibroker/eod_live_daemon.py` | VNDirect + SSI | Không |
+| **🌍 Thế giới** (giá/chỉ số/TA Mỹ·Hàn·Nhật·Trung) | `/v1/world/*` | Yahoo chart · SEC EDGAR | Không (SEC cần đặt UA email) |
+| **🌍 Chính sách & vĩ mô** (GDP, CPI, lãi suất, nợ công, tỷ giá) | `/v1/policy/*` | World Bank · IMF · US Treasury · ECB (· FRED) | Không (FRED cần key miễn phí) |
 
 > 📖 **Deploy sang thiết bị khác:** đọc kỹ **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 > 🏛 Thiết kế: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · Tích hợp agent: **[docs/technical-agent.md](docs/technical-agent.md)** · System prompt 4 agent (Technical/Analyst/Report/Orchestrator): **[docs/agent-prompts.md](docs/agent-prompts.md)**.
@@ -104,8 +107,49 @@ docker compose down
 | GET | `/v1/fa/ratios/{sym}?period=year\|quarter&from_year=2022` | chỉ số: P/E, P/B, ROE, ROA, EPS… |
 | GET | `/v1/fa/income\|balance\|cashflow/{sym}?period=&from_year=` | BCTC (tự nhận Bank/NonBank) |
 | GET | `/v1/fa/rating/{sym}?ftype=TICKER\|TOP200\|INDUSTRY` | điểm đánh giá đa chiều |
+| GET | `/v1/market/overview?exchange=HOSE` | snapshot một cửa: độ rộng + ngoại ròng + dòng tiền + mã dẫn dắt |
+| GET | `/v1/market/breadth\|foreign\|flow?exchange=HOSE&days=30` | độ rộng (tăng/giảm/đứng) · ngoại mua/bán ròng (VND, luỹ kế) · GTGD/vốn hoá |
+| GET | `/v1/market/index?exchange=VN30&days=0` · `/v1/market/leaders?exchange=VN30` | chuỗi chỉ số trong ngày · top 10 mã kéo tăng/giảm (1 tháng) |
+| GET | `/v1/market/heatmap?exchange=HOSE&limit=0&sort=mc` | giá, GTGD, ngoại, RSI, RS từng mã (giá **đồng**). VN30/ALL: TCBS trả rỗng → có `note` |
+| GET | `/v1/sector/list` · `/v1/sector/overview` | 19 ngành ICB L2 · snapshot toàn ngành (chỉ số, %đổi, GTGD, ngoại ròng, FMI), xếp theo %đổi |
+| GET | `/v1/sector/money-flow?industries=8300,8600&days=30` | FMI: tỷ trọng GTGD của top-5 mã hút tiền trong ngành (0–1) |
+| GET | `/v1/sector/{icb}/breadth\|foreign\|flow\|index\|leaders\|heatmap` | như `/v1/market/*` nhưng theo ngành (vd `8300` = Ngân hàng) |
 | GET | `/v1/intraday/{sym}?resolution=1&days=1` | nến trong phiên — **cần API key** (503 nếu chưa cấu hình) |
 | GET | `/v1/export/amibroker?symbols=FPT,VNM&days=40` + `.format` | CSV + định nghĩa import AmiBroker |
+
+### 🌍 Thị trường thế giới — Mỹ · Hàn · Nhật · Trung (`/v1/world/*`)
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/v1/world/markets` | **đọc 1 lần**: 4 thị trường, hậu tố mã, alias chỉ số, cặp FX |
+| GET | `/v1/world/ohlcv/{sym}?market=KR&days=120&resolution=1d` | OHLCV (`1d/1wk/1mo` hoặc `1m/5m/15m/60m`) |
+| GET | `/v1/world/quote/{sym}?market=JP` · `/v1/world/quotes?symbols=AAPL,7203.T` | snapshot 1 mã · nhiều mã (tối đa 20) |
+| GET | `/v1/world/indicators/{sym}?market=CN&days=400` | **TA đủ bộ** — cùng bộ chỉ báo với cổ phiếu VN |
+| GET | `/v1/world/indices?market=US` | snapshot chỉ số chính (bỏ `market` = cả 4 thị trường) |
+| GET | `/v1/world/fx?pairs=usdkrw,usdjpy,usdcny,usdvnd` · `/v1/world/crypto` | tỷ giá · crypto |
+| GET | `/v1/world/snapshot?market=` | **một cửa đầu phiên**: chỉ số + tỷ giá + lãi suất KB Mỹ |
+| GET | `/v1/world/sec/lookup?query=apple` | tra ticker ⇄ CIK trong danh bạ SEC |
+| GET | `/v1/world/sec/filings/{ticker\|cik}?forms=10-K,8-K` | hồ sơ công bố gần nhất (kèm URL) |
+| GET | `/v1/world/sec/concept/{ticker}/{tag}` | chỉ tiêu XBRL theo thời gian (`Revenues`, `Assets`, `NetIncomeLoss`…) |
+| GET | `/v1/world/sec/frames/{tag}/{period}` | so sánh 1 chỉ tiêu giữa **mọi** công ty 1 kỳ (`CY2024Q4I`) |
+
+**Mã:** gọi `005930&market=KR` (service tự thành `005930.KS`), hoặc alias chỉ số: `sp500`, `nasdaq`, `dow`, `vix`, `kospi`, `kosdaq`, `nikkei225`, `topix`, `shanghai`, `csi300`, `hangseng`.
+
+### 🌍 Chính sách & vĩ mô (`/v1/policy/*`)
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/v1/policy/catalog` | danh mục tên chỉ tiêu ngắn → mã World Bank/IMF |
+| GET | `/v1/policy/macro?indicator=inflation&countries=US;KR;JP;CN&mrv=5` | World Bank: GDP, CPI, lãi suất, nợ công, vốn hoá/GDP… (số **thực hiện**) |
+| GET | `/v1/policy/imf?indicator=govt_debt_pct_gdp&countries=USA/KOR/JPN/CHN` | IMF WEO — có cả **dự báo** các năm tới |
+| GET | `/v1/policy/us/treasury-rates` · `/v1/policy/us/debt` | lãi suất bình quân TPKB Mỹ · nợ công Mỹ theo ngày |
+| GET | `/v1/policy/us/fred/{series_id}` | chuỗi FRED (`DGS10`, `FEDFUNDS`, `CPIAUCSL`) — **cần** `MDS_FRED_API_KEY`, chưa có → 503 |
+| GET | `/v1/policy/ecb?flow=EXR&key=D.USD.EUR.SP00.A` | ECB SDMX: tỷ giá tham chiếu, lãi suất chính sách |
+
+> **SEC bắt buộc User-Agent kèm email liên hệ thật** (email giả → 403). Chưa đặt thì `/v1/world/sec/*` trả 503 kèm hướng dẫn. Thêm vào `.env`/`settings.env`:
+> `MDS_SEC_USER_AGENT=market-data-service/1.0 (ten-ban@domain.com)`
+>
+> Nguồn **đã thử và loại**: `stooq.com`, `data.nasdaq.com` (chặn bot bằng JS challenge). Yahoo `v7/finance/quote` và `v1/finance/search` **đã bị khoá** (401/rỗng) → snapshot suy ra từ `chart.meta`.
 
 Ví dụ agent lấy gói TA+FA hợp nhất:
 ```bash
@@ -122,6 +166,7 @@ python surfaces/api/agent_demo.py FPT VCB --url http://localhost:8000
 | `MDS_TCBS_TOKEN_FILE` | `~/.mds/tcbs_tokens.json` | Nơi lưu token TCBS |
 | `MDS_FA_CACHE_TTL` | `21600` (6h) | TTL cache FA |
 | `MDS_FA_AUTO_FALLBACK` | `1` | TCBS lỗi → tự chuyển vnstock |
+| `MDS_MARKET_CACHE_TTL` | `60` | TTL cache `/v1/market/*` và `/v1/sector/*` (giây; dữ liệu đổi trong phiên) |
 | `MDS_PRICE_MULTIPLIER` | `1.0` | Đơn vị giá xuất AmiBroker (1.0=nghìn đồng, 1000=đồng) |
 | `MDS_EOD_POLL_INTERVAL` | `60` | (Ⓐ daemon) giây giữa các lần poll khi thị trường MỞ |
 | `MDS_EOD_MORNING_OPEN/CLOSE`, `MDS_EOD_AFTERNOON_OPEN/CLOSE` | `09:00`/`11:30`/`13:00`/`15:00` | (Ⓐ daemon) khung giờ phiên sáng/chiều (giờ hệ thống — server phải chạy múi giờ VN) |
@@ -129,6 +174,10 @@ python surfaces/api/agent_demo.py FPT VCB --url http://localhost:8000
 | `MDS_EOD_AUTO_IMPORT` / `MDS_AMIBROKER_DB` | `0` / — | (Ⓐ daemon) tự nạp OLE mỗi vòng + đường dẫn DB |
 | `VNSTOCK_DISABLE_GLOBAL_AGENT` / `VNSTOCK_DISABLE_AGENT_SETUP` / `VNSTOCK_TELEMETRY` | `1`/`1`/`off` | **Chặn vnai** ghi cấu hình AI/global (bắt buộc) |
 | `MDS_SSI_*` / `MDS_DNSE_*` | — | Key realtime (chưa bật) |
+| `MDS_WORLD_PRICE_CACHE_TTL` / `MDS_WORLD_MACRO_CACHE_TTL` | `60` / `21600` | TTL cache `/v1/world/*` (giá) và vĩ mô `/v1/policy/*` |
+| `MDS_WORLD_MAX_BATCH` | `20` | Số mã tối đa mỗi lần `/v1/world/quotes` |
+| `MDS_SEC_USER_AGENT` | — | **Bắt buộc để bật `/v1/world/sec/*`** — phải kèm email liên hệ thật |
+| `MDS_FRED_API_KEY` | — | Tuỳ chọn, bật `/v1/policy/us/fred/*` (key miễn phí) |
 
 Xem đầy đủ trong [.env.example](.env.example).
 

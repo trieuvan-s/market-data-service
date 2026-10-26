@@ -155,6 +155,19 @@ class Settings:
     # Tự chuyển vnstock khi TCBS lỗi/chưa login (FA). 1=bật.
     fa_auto_fallback: bool = _get("MDS_FA_AUTO_FALLBACK", "1") == "1"
 
+    # --- Thị trường THẾ GIỚI (Mỹ/Hàn/Nhật/Trung) — nguồn công khai, không key ---
+    # Giá đổi liên tục trong phiên -> cache ngắn; vĩ mô theo tháng/năm -> cache dài.
+    world_price_cache_ttl: int = int(_get("MDS_WORLD_PRICE_CACHE_TTL", "60"))
+    world_macro_cache_ttl: int = int(_get("MDS_WORLD_MACRO_CACHE_TTL", "21600"))  # 6h
+    world_max_batch: int = int(_get("MDS_WORLD_MAX_BATCH", "20"))
+    # SEC BẮT BUỘC User-Agent kèm EMAIL LIÊN HỆ THẬT (đã kiểm chứng 2026-10-27: email
+    # dạng @localhost hoặc UA trình duyệt -> 403). Không có mặc định hợp lệ nào đặt hộ
+    # được, nên để rỗng; /v1/world/sec/* sẽ trả 503 kèm hướng dẫn tới khi bạn đặt:
+    #   MDS_SEC_USER_AGENT=market-data-service/1.0 (ten-ban@email.com)
+    sec_user_agent: str = _get("MDS_SEC_USER_AGENT", "")
+    # FRED: tuỳ chọn, chỉ cần nếu muốn /v1/policy/us/fred/* (key miễn phí).
+    fred_api_key: str = _get("MDS_FRED_API_KEY", "")
+
     # --- API ---
     api_title: str = "VN Market Data Service"
     api_version: str = "1.0.0"
