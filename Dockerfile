@@ -22,7 +22,11 @@ COPY symbols ./symbols
 RUN mkdir -p /data
 
 EXPOSE 8000
+# HEALTHCHECK dùng LIVENESS (/health/live), KHÔNG dùng /health/ready: ready phụ thuộc
+# nguồn ngoài (VNDirect/Yahoo), mạng chập một lúc là orchestrator restart container oan
+# trong khi tiến trình vẫn tốt. Readiness để load balancer gọi: GET /health/ready (503
+# khi thiếu nguồn); soi chi tiết từng nguồn: GET /health/deps.
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status==200 else 1)"
+  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health/live').status==200 else 1)"
 
 CMD ["uvicorn", "market_data.api:app", "--host", "0.0.0.0", "--port", "8000"]

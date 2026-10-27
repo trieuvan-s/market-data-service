@@ -1,10 +1,11 @@
 """FastAPI application — HTTP interface for AmiBroker feed and technical-agent."""
 from __future__ import annotations
 
+import asyncio
 import io
 from typing import List
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -15,6 +16,7 @@ from .config import settings
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
 from .models import IndicatorSnapshot, OHLCVResponse
 from .fa_service import get_fa_service
+from .health_service import get_health_service
 from .market_service import BadScope, get_market_service
 from .providers.fa.tcbs_mcp import NotAuthenticated
 from .realtime import RealtimeNotConfigured, get_realtime_provider
@@ -45,8 +47,23 @@ from .api_world import router as world_router  # noqa: E402  (sau khi app đã t
 app.include_router(world_router)
 
 
+@app.on_event("startup")
+async def _startup() -> None:
+    """Self-check nguồn phụ thuộc ngay khi khởi động + hẹn lặp định kỳ.
+
+    KHÔNG await lần kiểm tra đầu: nếu một nguồn ngoài treo thì service vẫn phải lên
+    và phục vụ được các endpoint khác; /health/ready sẽ nói chưa sẵn sàng cho tới khi
+    vòng kiểm tra đầu xong.
+    """
+    await get_health_service().start_background()
+
+
 @app.on_event("shutdown")
 async def _shutdown() -> None:
+    try:
+        await get_health_service().stop_background()
+    except Exception:  # noqa: BLE001
+        pass
     try:
         await get_fa_service()._bridge.aclose()
     except Exception:  # noqa: BLE001
@@ -55,15 +72,55 @@ async def _shutdown() -> None:
 
 @app.get("/health")
 def health() -> dict:
+    """Tổng quan cấu hình + trạng thái self-check gần nhất (KHÔNG gọi nguồn ngoài)."""
     from .router import describe
     from .world_service import MARKETS
-    return {"status": "ok", "symbols": len(get_service().symbols()),
+    h = get_health_service().snapshot(verbose=False)
+    return {"status": "ok", "ready": h["ready"], "symbols": len(get_service().symbols()),
             "routing": describe(),
             "fa": {"provider": "tcbs-mcp", "authenticated": get_fa_service().token_present()},
             "world": {"markets": sorted(MARKETS),
                       "sources": ["yahoo", "sec-edgar", "worldbank", "imf",
                                   "us-treasury", "ecb", "coingecko"],
-                      "fred_configured": bool(settings.fred_api_key)}}
+                      "fred_configured": bool(settings.fred_api_key)},
+            "self_check": h}
+
+
+@app.get("/health/live")
+def health_live() -> dict:
+    """LIVENESS — chỉ chứng tỏ tiến trình còn phục vụ được. Dùng cho restart policy.
+    Không bao giờ trả lỗi vì nguồn ngoài chết (nếu không container sẽ bị restart oan)."""
+    h = get_health_service()
+    return {"status": "alive", "uptime_sec": round(time.time() - h.state.started_at, 1)}
+
+
+@app.get("/health/ready")
+async def health_ready(response: Response,
+                       refresh: bool = Query(False, description="1 = kiểm tra lại ngay")):
+    """READINESS — đủ nguồn để phục vụ chưa? Dùng cho load balancer / orchestrator.
+    Trả **503** khi một nhóm nguồn bắt buộc không còn nguồn nào sống."""
+    h = get_health_service()
+    if refresh or h.state.checked_at is None:
+        await h.check(only_required=True)
+    snap = h.snapshot(verbose=False)
+    if not snap["ready"]:
+        response.status_code = 503
+    return snap
+
+
+@app.get("/health/deps")
+async def health_deps(refresh: bool = Query(False, description="1 = kiểm tra lại ngay"),
+                      timeout: int = Query(0, ge=0, le=120,
+                                           description="giây chờ tối đa khi refresh")):
+    """DEEP CHECK — từng nguồn: ok/fail/skipped, độ trễ, lý do lỗi.
+    Mặc định trả kết quả self-check gần nhất; `refresh=1` để kiểm tra lại tại chỗ."""
+    h = get_health_service()
+    if refresh or h.state.checked_at is None:
+        try:
+            await asyncio.wait_for(h.check(), timeout or settings.http_timeout * 2)
+        except asyncio.TimeoutError:
+            raise HTTPException(status_code=504, detail="kiểm tra nguồn quá thời gian chờ")
+    return h.snapshot(verbose=True)
 
 
 # ---- FA endpoints (Technical agent gọi; nguồn = TCBS MCP qua bridge) ----

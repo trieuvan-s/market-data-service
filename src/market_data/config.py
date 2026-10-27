@@ -25,6 +25,30 @@ else:
     _EXE_DIR = _ROOT
 
 
+def _read_env_text(path: Path) -> "str | None":
+    """Đọc file cấu hình, thử lần lượt các encoding Windows hay sinh ra.
+
+    Trên Windows PowerShell 5.1, `echo "X=Y" >> .env` ghi ra **UTF-16LE**, không phải
+    UTF-8. Trước đây hàm này chỉ đọc utf-8-sig và chỉ bắt OSError, nên một dòng thêm
+    bằng PowerShell làm UnicodeDecodeError thoát ra lúc import config -> TOÀN BỘ
+    service không khởi động được (đã xảy ra thật 2026-10-28). Giờ tự nhận encoding;
+    không nhận được thì bỏ qua file đó và cảnh báo, chứ không làm sập service.
+    """
+    data = path.read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):          # BOM UTF-16
+        encodings = ("utf-16", "utf-8-sig")
+    elif b"\x00" in data[:400]:                               # UTF-16LE không BOM
+        encodings = ("utf-16-le", "utf-16", "utf-8-sig")
+    else:
+        encodings = ("utf-8-sig", "utf-16", "latin-1")
+    for enc in encodings:
+        try:
+            return data.decode(enc)
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+    return None
+
+
 def _load_dotenv_files() -> None:
     """Tự đọc file cấu hình KEY=VALUE (không cần thư viện `dotenv`).
 
@@ -46,16 +70,21 @@ def _load_dotenv_files() -> None:
         if not path.is_file():
             continue
         try:
-            for raw in path.read_text(encoding="utf-8-sig").splitlines():
-                line = raw.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, _, val = line.partition("=")
-                key, val = key.strip(), val.strip().strip('"').strip("'")
-                if key:
-                    os.environ.setdefault(key, val)
+            text = _read_env_text(path)
         except OSError:
             continue  # file không đọc được -> bỏ qua, không chặn khởi động
+        if text is None:
+            print(f"[mds] CẢNH BÁO: không đọc được {path} (encoding lạ) -> bỏ qua",
+                  file=sys.stderr)
+            continue
+        for raw in text.splitlines():
+            line = raw.strip().lstrip("﻿")
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, _, val = line.partition("=")
+            key, val = key.strip(), val.strip().strip('"').strip("'")
+            if key:
+                os.environ.setdefault(key, val)
 
 
 def _add_vnstock_addon_to_path() -> None:
@@ -167,6 +196,14 @@ class Settings:
     sec_user_agent: str = _get("MDS_SEC_USER_AGENT", "")
     # FRED: tuỳ chọn, chỉ cần nếu muốn /v1/policy/us/fred/* (key miễn phí).
     fred_api_key: str = _get("MDS_FRED_API_KEY", "")
+
+    # --- Health / readiness (self-check nguồn phụ thuộc) ---
+    # Chu kỳ tự kiểm tra các nguồn (giây). 0 = tắt vòng lặp, chỉ kiểm khi có request.
+    health_check_interval: int = int(_get("MDS_HEALTH_CHECK_INTERVAL", "300"))
+    # Timeout RIÊNG cho probe — ngắn hơn http_timeout để /health/* không bị treo lâu.
+    health_probe_timeout: int = int(_get("MDS_HEALTH_PROBE_TIMEOUT", "8"))
+    # Mã dùng để probe nguồn giá VN (phải là mã luôn có dữ liệu).
+    health_probe_symbol: str = _get("MDS_HEALTH_PROBE_SYMBOL", "FPT")
 
     # --- API ---
     api_title: str = "VN Market Data Service"

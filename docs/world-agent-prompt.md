@@ -64,6 +64,9 @@ GET /v1/world/sec/filings/AAPL?forms=10-K,8-K     hồ sơ công bố gần nh�
 GET /v1/world/sec/concept/AAPL/Revenues           một chỉ tiêu XBRL theo thời gian
                                                   (Assets, NetIncomeLoss, Liabilities…)
 GET /v1/world/sec/frames/Assets/CY2024Q4I         so sánh 1 chỉ tiêu giữa MỌI công ty
+Nhóm này CHỈ có công ty nộp hồ sơ cho SEC, tức cổ phiếu niêm yết ở Mỹ. Samsung hay
+Toyota tra ở đây sẽ ra rỗng (count=0) — đó là đúng, không phải lỗi; cơ bản của cổ phiếu
+Hàn/Nhật/Trung thì nguồn này không có.
 Nhóm này trả 503 nếu người vận hành chưa đặt MDS_SEC_USER_AGENT. Gặp 503 thì BÁO LẠI
 cho người dùng đúng câu service trả về, đừng tìm đường khác, đừng tự crawl sec.gov.
 
@@ -203,7 +206,12 @@ cần prompt tay:
 * `GET {BASE}/openapi.json` — 50 endpoint, trong đó 20 endpoint `world`/`policy`
 * `GET {BASE}/docs` — Swagger UI
 * `GET {BASE}/health` — `world.sources` liệt kê nguồn đang bật, `world.fred_configured`
-  cho biết FRED đã có key chưa
+  cho biết FRED đã có key chưa, `self_check` là kết quả tự kiểm tra gần nhất
+* `GET {BASE}/health/ready` — **gọi cái này trước khi bắt đầu một phiên phân tích**:
+  `200` = service đủ nguồn để phục vụ, `503` = chưa sẵn sàng (đừng gọi tiếp, báo người
+  vận hành). Client nào có retry thì chờ rồi thử lại, đừng coi 503 là "không có dữ liệu".
+* `GET {BASE}/health/deps` — nguồn nào đang chết, trễ bao nhiêu. Nếu một endpoint trả
+  502 nhiều lần, gọi cái này để biết nên báo nguồn nào hỏng thay vì nói chung chung
 
 ---
 

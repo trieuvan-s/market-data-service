@@ -98,7 +98,10 @@ docker compose down
 
 | Method | Path | Mô tả |
 |---|---|---|
-| GET | `/health` | trạng thái: providers, `fa.authenticated`, routing |
+| GET | `/health` | tổng quan: providers, `fa.authenticated`, routing + `self_check` gần nhất |
+| GET | `/health/live` | **liveness** — tiến trình còn sống (dùng cho Docker/orchestrator restart) |
+| GET | `/health/ready?refresh=0\|1` | **readiness** — đủ nguồn để phục vụ? **503** nếu một nhóm nguồn bắt buộc chết hết (dùng cho load balancer) |
+| GET | `/health/deps?refresh=0\|1` | **deep check** — từng nguồn: `ok/fail/skipped`, độ trễ, lý do lỗi |
 | GET | `/v1/symbols` | universe hiện tại |
 | GET | `/v1/ohlcv/{sym}?days=40&resolution=D` | OHLCV JSON |
 | GET | `/v1/data?symbol=..&intent=eod\|intraday\|realtime` | một cửa theo intent (router) |
@@ -153,6 +156,27 @@ docker compose down
 >
 > 🤖 **Prompt + hợp đồng dữ liệu cho agent/service khác gọi nhóm này:** [docs/world-agent-prompt.md](docs/world-agent-prompt.md)
 
+### Tự kiểm tra nguồn (startup + định kỳ)
+
+Service **tự probe mọi nguồn phụ thuộc** ngay khi khởi động rồi lặp lại mỗi
+`MDS_HEALTH_CHECK_INTERVAL` giây (mặc định 300; `0` = tắt, chỉ kiểm khi có request).
+Mỗi probe là 1 request nhỏ với timeout riêng, chạy song song.
+
+* **Readiness theo nhóm, không theo từng nguồn:** nhóm bắt buộc (`eod_vn`: VNDirect+SSI ·
+  `world_price`: Yahoo) chỉ cần **còn ≥1 nguồn sống** là vẫn `ready` — đúng với cơ chế
+  fallback đa nguồn. Nhóm tuỳ chọn (FA, vĩ mô) chết **không** làm service mất readiness.
+* **Chưa cấu hình ≠ lỗi:** nguồn tuỳ chọn thiếu key (SEC, FRED) hay chưa login TCBS được
+  đánh dấu `skipped`, không phải `fail` — khỏi đi tìm sự cố không có thật.
+* **Probe TCBS không gọi thật** (chỉ xem có token), vì refresh-token TCBS rotate theo lượt
+  dùng — probe định kỳ gọi thật sẽ đốt token vô ích.
+* Mỗi lần một nguồn **đổi trạng thái** (ok↔fail) đều ghi log `mds.health`, kèm lý do.
+
+```bash
+curl -s localhost:8000/health/ready            # 200 ready / 503 chưa sẵn sàng
+curl -s localhost:8000/health/deps | jq .sources   # từng nguồn + độ trễ
+curl -s "localhost:8000/health/deps?refresh=1"     # kiểm tra lại ngay, không đợi chu kỳ
+```
+
 Ví dụ agent lấy gói TA+FA hợp nhất:
 ```bash
 python surfaces/api/agent_demo.py FPT VCB --url http://localhost:8000
@@ -180,6 +204,8 @@ python surfaces/api/agent_demo.py FPT VCB --url http://localhost:8000
 | `MDS_WORLD_MAX_BATCH` | `20` | Số mã tối đa mỗi lần `/v1/world/quotes` |
 | `MDS_SEC_USER_AGENT` | — | **Bắt buộc để bật `/v1/world/sec/*`** — phải kèm email liên hệ thật |
 | `MDS_FRED_API_KEY` | — | Tuỳ chọn, bật `/v1/policy/us/fred/*` (key miễn phí) |
+| `MDS_HEALTH_CHECK_INTERVAL` | `300` | Chu kỳ self-check nguồn (giây); `0` = tắt vòng lặp |
+| `MDS_HEALTH_PROBE_TIMEOUT` / `MDS_HEALTH_PROBE_SYMBOL` | `8` / `FPT` | Timeout riêng cho probe · mã dùng probe nguồn giá VN |
 
 Xem đầy đủ trong [.env.example](.env.example).
 

@@ -40,3 +40,30 @@ def test_missing_dotenv_file_does_not_crash(tmp_path, monkeypatch):
     import market_data.config as cfg
     importlib.reload(cfg)
     assert cfg.settings.eod_poll_interval == 60  # về giá trị mặc định, không lỗi
+
+
+def test_read_env_text_utf16_from_powershell(tmp_path):
+    """PowerShell 5.1 `echo "X=Y" >> .env` ghi UTF-16LE có BOM — trước đây làm vỡ
+    khởi động service (UnicodeDecodeError lúc import config)."""
+    from market_data.config import _read_env_text
+    p = tmp_path / "settings.env"
+    p.write_text("MDS_SEC_USER_AGENT=mds/1.0 (a@b.com)\n", encoding="utf-16")
+    text = _read_env_text(p)
+    assert text is not None and "MDS_SEC_USER_AGENT=mds/1.0 (a@b.com)" in text
+
+
+def test_read_env_text_utf16le_no_bom(tmp_path):
+    from market_data.config import _read_env_text
+    p = tmp_path / "settings.env"
+    p.write_bytes("MDS_FRED_API_KEY=abc\n".encode("utf-16-le"))
+    assert "MDS_FRED_API_KEY=abc" in (_read_env_text(p) or "")
+
+
+def test_read_env_text_plain_utf8_and_bom(tmp_path):
+    from market_data.config import _read_env_text
+    p = tmp_path / "a.env"
+    p.write_text("MDS_PROVIDERS=vndirect\n", encoding="utf-8-sig")
+    assert "MDS_PROVIDERS=vndirect" in (_read_env_text(p) or "")
+    q = tmp_path / "b.env"
+    q.write_text("MDS_PROVIDERS=ssi\n", encoding="utf-8")
+    assert "MDS_PROVIDERS=ssi" in (_read_env_text(q) or "")
