@@ -103,7 +103,10 @@ def quote(symbol: str, sess: Optional[requests.Session] = None) -> dict[str, Any
     """Snapshot suy ra từ chart.meta + nến ngày gần nhất (không gọi /v7/quote đã khoá)."""
     bars, meta = ohlcv(symbol, days=5, resolution="1d", sess=sess)
     last = bars[-1]
-    prev = meta.get("chartPreviousClose") or (bars[-2].close if len(bars) > 1 else None)
+    # previous_close lấy từ NẾN TRƯỚC, không lấy meta.chartPreviousClose: giá trị meta đó
+    # là close trước mốc `range` nên đổi theo range đã xin (thử thật: cùng mã trả 218000
+    # với range 5d rồi 211500 với range khác) -> change_pct sẽ không nhất quán.
+    prev = (bars[-2].close if len(bars) > 1 else None) or meta.get("chartPreviousClose")
     price = meta.get("regularMarketPrice") or last.close
     change_pct = round((price - prev) / prev * 100, 4) if prev else None
 
@@ -124,8 +127,10 @@ def quote(symbol: str, sess: Optional[requests.Session] = None) -> dict[str, Any
         "day_high": _m("regularMarketDayHigh", last.high),
         "day_low": _m("regularMarketDayLow", last.low),
         "volume": _m("regularMarketVolume", last.volume),
-        "fifty_two_week_high": meta.get("fiftyTwoWeekHigh"),
-        "fifty_two_week_low": meta.get("fiftyTwoWeekLow"),
+        # Ngoài phiên Yahoo trả 0 ở các field 52 tuần -> trả null, vì 0 bị hiểu là
+        # "đáy 52 tuần = 0" thì sai hoàn toàn khi agent so sánh giá với đáy.
+        "fifty_two_week_high": _m("fiftyTwoWeekHigh", None),
+        "fifty_two_week_low": _m("fiftyTwoWeekLow", None),
         "market_state": meta.get("marketState"),
         "asof": last.date,
         "asof_time": meta.get("regularMarketTime"),

@@ -150,6 +150,8 @@ docker compose down
 > `MDS_SEC_USER_AGENT=market-data-service/1.0 (ten-ban@domain.com)`
 >
 > Nguồn **đã thử và loại**: `stooq.com`, `data.nasdaq.com` (chặn bot bằng JS challenge). Yahoo `v7/finance/quote` và `v1/finance/search` **đã bị khoá** (401/rỗng) → snapshot suy ra từ `chart.meta`.
+>
+> 🤖 **Prompt + hợp đồng dữ liệu cho agent/service khác gọi nhóm này:** [docs/world-agent-prompt.md](docs/world-agent-prompt.md)
 
 Ví dụ agent lấy gói TA+FA hợp nhất:
 ```bash
