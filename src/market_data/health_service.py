@@ -92,12 +92,35 @@ def _probe_yahoo() -> str:
 
 
 def _probe_tcbs() -> str:
-    # CHỦ Ý không gọi TCBS thật ở đây: refresh-token của TCBS rotate theo lượt dùng,
-    # probe định kỳ mà gọi thật sẽ đốt token vô ích. Chỉ xem đã login chưa.
+    """Hai lớp: (1) có token chưa, (2) endpoint MCP có TỚI ĐƯỢC không.
+
+    Chỉ xem token là chưa đủ và từng cho kết quả sai lệch: 2026-10-28 TCBS bật
+    Cloudflare bot-protection trước gateway, mọi request không phải trình duyệt tới
+    /mcp, /authorize, /token, /register đều bị 403 — token vẫn còn trong file nên
+    probe cũ báo "ok" trong khi /v1/market/* đã chết sạch. Probe này KHÔNG gọi tool
+    thật (refresh-token TCBS rotate theo lượt dùng, gọi thật sẽ đốt token vô ích):
+    chỉ một request rỗng để phân biệt "chặn bởi WAF" với "chưa/không có quyền".
+    """
+    import requests
+
     from .fa_service import get_fa_service
     if not get_fa_service().token_present():
         raise RuntimeError("chưa đăng nhập TCBS (chạy mds-tcbs-login) -> /v1/fa/* trả 503")
-    return "có token (không gọi thật để không đốt refresh-token)"
+    try:
+        r = requests.get(settings.tcbs_mcp_url, timeout=settings.health_probe_timeout,
+                         headers={"User-Agent": settings.user_agent,
+                                  "Accept": "text/event-stream, application/json"})
+    except requests.RequestException as e:
+        raise RuntimeError(f"không tới được gateway TCBS: {type(e).__name__}: {e}") from e
+    body = r.text[:2000] if r.headers.get("content-type", "").startswith("text/html") else ""
+    if "cdn-cgi/challenge-platform" in body or "__CF$cv$params" in body:
+        raise RuntimeError(
+            f"gateway TCBS bị Cloudflare chặn (HTTP {r.status_code}) — /v1/market/*, "
+            "/v1/sector/* sẽ lỗi; /v1/fa/* tự chuyển sang vnstock nếu bật fallback")
+    if r.status_code >= 500:
+        raise RuntimeError(f"gateway TCBS lỗi HTTP {r.status_code}")
+    # 401/405/400 là BÌNH THƯỜNG ở đây: endpoint sống, chỉ là request rỗng không hợp lệ.
+    return f"có token, gateway phản hồi HTTP {r.status_code}"
 
 
 def _probe_sec() -> str:

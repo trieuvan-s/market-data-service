@@ -214,8 +214,16 @@ Xem đầy đủ trong [.env.example](.env.example).
 ## ⚠️ Lưu ý quan trọng (đọc trước khi deploy)
 
 1. **Token TCBS là credential** — chỉ ở `~/.mds` (đã gitignore). **Không commit, không in, không share.**
-2. **Refresh token rotation theo LƯỢT DÙNG (đã kiểm chứng thực nghiệm), không theo lần đăng nhập.** Đăng nhập độc lập ở thiết bị khác (cùng tài khoản) **không** giết session hiện tại — mỗi lần login tạo 1 chuỗi rotation riêng. Rủi ro thật là **share CHUNG 1 file token cho nhiều instance đang chạy** (ai refresh trước làm giá trị cũ chết). → **Mỗi instance bootstrap token riêng**, không share file giữa các máy đang chạy song song. Access token 8h, bridge tự refresh (bắt cả lỗi 401/403). Chi tiết: [DEPLOYMENT.md §0.2](docs/DEPLOYMENT.md).
-3. **vnstock/vnai** tự ghi `~/.claude/CLAUDE.md` + `AGENTS.md`. Các biến `VNSTOCK_DISABLE_*` đã chặn (Docker set sẵn). Khuyến nghị chạy vnstock trong Docker để cô lập khỏi HOME.
+2. **TCBS dùng OAuth động (DCR) — không còn client dùng chung.** Từ 2026-10-28, client
+   `tcinvest` bị gateway từ chối (`203036 Invalid client`). `mds-tcbs-login` nay tự đọc
+   metadata OAuth rồi **đăng ký client riêng** cho máy bạn, lưu cùng token file. Hai lưu ý
+   đã trả giá để biết: **metadata phải lấy bản có tenant**
+   (`/.well-known/oauth-authorization-server/tcinvest`) — bản ở gốc trỏ sang `/authorize`,
+   `/token`, `/register` và **cả ba đều bị Cloudflare chặn 403**; và **đừng copy URL
+   authorize từ màn hình terminal** (bị ngắt dòng → `redirect_uri` cụt → `invalid_request`),
+   lệnh đã ghi sẵn file `logs/tcbs_login_url.url` để bấm đúp.
+3. **Refresh token rotation theo LƯỢT DÙNG (đã kiểm chứng thực nghiệm), không theo lần đăng nhập.** Đăng nhập độc lập ở thiết bị khác (cùng tài khoản) **không** giết session hiện tại — mỗi lần login tạo 1 chuỗi rotation riêng. Rủi ro thật là **share CHUNG 1 file token cho nhiều instance đang chạy** (ai refresh trước làm giá trị cũ chết). → **Mỗi instance bootstrap token riêng**, không share file giữa các máy đang chạy song song. Access token 8h, bridge tự refresh (bắt cả lỗi 401/403). Chi tiết: [DEPLOYMENT.md §0.2](docs/DEPLOYMENT.md).
+4. **vnstock/vnai** tự ghi `~/.claude/CLAUDE.md` + `AGENTS.md`. Các biến `VNSTOCK_DISABLE_*` đã chặn (Docker set sẵn). Khuyến nghị chạy vnstock trong Docker để cô lập khỏi HOME.
 4. **Đơn vị giá AmiBroker:** VNDirect trả **nghìn đồng** (74.0). Nếu DB lưu `74000` → dùng `--multiplier 1000`. **Backup DB trước lần import đầu.**
 5. **Python ≤3.13** cho vnstock (3.14 fail numpy). Core chạy 3.10+.
 6. **Repo private** → clone máy khác cần PAT/deploy key.

@@ -22,6 +22,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import os
 import secrets
 from pathlib import Path
 from typing import Any, Optional
@@ -203,9 +204,10 @@ class TCBSBridge:
         if not tokens or not tokens.refresh_token:
             raise NotAuthenticated("Không có refresh_token. Chạy: mds-tcbs-login")
         async with httpx.AsyncClient(timeout=25, headers={"User-Agent": _BROWSER_UA}) as c:
-            r = await c.post(settings.tcbs_token_url, data={
+            cid, sec = _client_creds(self.storage)
+            r = await c.post(_token_endpoint(self.storage), data={
                 "grant_type": "refresh_token", "refresh_token": tokens.refresh_token,
-                "client_id": settings.tcbs_client_id, "client_secret": settings.tcbs_client_secret,
+                "client_id": cid, "client_secret": sec,
             }, headers={"Content-Type": "application/x-www-form-urlencoded"})
         if r.status_code != 200:
             raise NotAuthenticated(f"Refresh thất bại HTTP {r.status_code}. Chạy lại: mds-tcbs-login")
@@ -258,6 +260,108 @@ class TCBSBridge:
 # ---------------------------------------------------------------------------
 # Bootstrap OOB (một lần) — production, không cần Claude
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# OAuth discovery + dynamic client registration (DCR)
+#
+# TCBS đã BỎ client dùng chung "tcinvest": gateway trả {"code":"203036",
+# "message":"Invalid client"} (kiểm chứng 2026-10-28). Server giờ công bố metadata
+# chuẩn RFC 8414 tại /.well-known/oauth-authorization-server, trong đó có
+# registration_endpoint -> mỗi cài đặt phải TỰ ĐĂNG KÝ client của mình (RFC 7591)
+# rồi dùng client_id/secret riêng đó. client_id/secret vì vậy là dữ liệu CHẠY RA,
+# lưu cùng token file, không còn là hằng số trong config.
+# ---------------------------------------------------------------------------
+_WELL_KNOWN = "/.well-known/oauth-authorization-server"
+
+
+def _metadata_urls() -> list[str]:
+    """Các URL metadata cần thử, THEO ĐÚNG THỨ TỰ ƯU TIÊN.
+
+    MDS_TCBS_MCP_URL = https://mcp.tcbs.com.vn/mcp/tcinvest/ -> tenant là "tcinvest".
+    RFC 8414 quy định chèn path vào SAU phần .well-known, và với TCBS đây không chỉ là
+    chuyện đúng chuẩn mà là khác biệt sống/chết (đo thật 2026-10-28):
+
+      /.well-known/oauth-authorization-server/tcinvest  -> 200, endpoint /tcinvest/*
+      /.well-known/oauth-authorization-server           -> 200 nhưng endpoint gốc
+                                                           /authorize, /token, /register
+                                                           ĐỀU bị Cloudflare chặn 403
+      /tcinvest/.well-known/oauth-authorization-server  -> 403 (Cloudflare)
+
+    Nói cách khác metadata ở gốc trỏ sang bộ endpoint mà client không phải trình duyệt
+    không gọi được. Phải ưu tiên bản có tenant.
+    """
+    u = urlparse(settings.tcbs_mcp_url)
+    base = f"{u.scheme}://{u.netloc}"
+    # path "/mcp/tcinvest/" -> tenant "tcinvest" (bỏ tiền tố "mcp")
+    parts = [p for p in u.path.split("/") if p and p != "mcp"]
+    urls = [f"{base}{_WELL_KNOWN}/{'/'.join(parts)}"] if parts else []
+    urls.append(base + _WELL_KNOWN)
+    return urls
+
+
+def discover_oauth_metadata(base: str = "") -> dict:
+    """Đọc metadata OAuth của server. Lỗi -> quay về các URL cấu hình sẵn (bản cũ)."""
+    urls = [base.rstrip("/") + _WELL_KNOWN] if base else _metadata_urls()
+    for url in urls:
+        try:
+            r = requests.get(url, timeout=20, headers={"Accept": "application/json",
+                                                       "User-Agent": _BROWSER_UA})
+            if r.status_code == 200:
+                meta = r.json()
+                if meta.get("authorization_endpoint") and meta.get("token_endpoint"):
+                    meta["_metadata_url"] = url
+                    return meta
+        except (requests.RequestException, ValueError):
+            continue
+    return {"authorization_endpoint": settings.tcbs_authorize_url,
+            "token_endpoint": settings.tcbs_token_url,
+            "registration_endpoint": settings.tcbs_authorize_url.rsplit("/", 1)[0]
+            + "/register",
+            "_fallback": True}
+
+
+def register_client(meta: dict, callback: str) -> dict:
+    """Đăng ký client động (RFC 7591). Trả dict có client_id (+ client_secret nếu có)."""
+    endpoint = meta.get("registration_endpoint")
+    if not endpoint:
+        raise RuntimeError("Server không công bố registration_endpoint — không thể đăng ký "
+                           "client động. Đặt MDS_TCBS_CLIENT_ID/SECRET thủ công nếu TCBS "
+                           "cấp riêng cho bạn.")
+    r = requests.post(endpoint, json={
+        "client_name": "market-data-service",
+        "redirect_uris": [callback],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "client_secret_post",
+    }, timeout=30, headers={"Accept": "application/json", "User-Agent": _BROWSER_UA})
+    if r.status_code not in (200, 201):
+        raise RuntimeError(f"Đăng ký client thất bại HTTP {r.status_code}: {r.text[:200]}")
+    data = r.json()
+    if not data.get("client_id"):
+        raise RuntimeError(f"Server không trả client_id: {str(data)[:200]}")
+    return data
+
+
+async def _stored_client(storage: "FileTokenStorage") -> Optional[tuple[str, str]]:
+    """client_id/secret đã đăng ký trước đó (nếu có)."""
+    info = await storage.get_client_info()
+    if info and info.client_id and info.client_id != "tcinvest":
+        return info.client_id, (info.client_secret or "")
+    return None
+
+
+def _client_creds(storage: "FileTokenStorage") -> tuple[str, str]:
+    """Dùng cho luồng chạy nền (refresh): ưu tiên client đã đăng ký, rồi tới config."""
+    info = storage._data.get("client") or {}
+    cid = info.get("client_id") or settings.tcbs_client_id
+    sec = info.get("client_secret") or settings.tcbs_client_secret
+    return cid, sec
+
+
+def _token_endpoint(storage: "FileTokenStorage") -> str:
+    """token_endpoint đã lưu lúc login; chưa có thì theo config."""
+    return (storage._data.get("oauth_meta") or {}).get("token_endpoint")         or settings.tcbs_token_url
+
+
 def _pkce() -> tuple[str, str]:
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
     challenge = base64.urlsafe_b64encode(
@@ -265,11 +369,17 @@ def _pkce() -> tuple[str, str]:
     return verifier, challenge
 
 
-async def _persist(storage: FileTokenStorage, raw: dict) -> None:
+async def _persist(storage: FileTokenStorage, raw: dict,
+                   client_id: str = "", client_secret: str = "",
+                   callback: str = "", meta: Optional[dict] = None) -> None:
+    if meta:  # nhớ endpoint đã discovery để lần refresh sau dùng đúng chỗ
+        storage._data["oauth_meta"] = {k: meta.get(k) for k in
+                                       ("authorization_endpoint", "token_endpoint",
+                                        "registration_endpoint", "issuer")}
     client = OAuthClientInformationFull(
-        client_id=settings.tcbs_client_id,
-        client_secret=settings.tcbs_client_secret,
-        redirect_uris=[settings.tcbs_callback_url],
+        client_id=client_id or settings.tcbs_client_id,
+        client_secret=client_secret or settings.tcbs_client_secret,
+        redirect_uris=[callback or settings.tcbs_callback_url],
         grant_types=["authorization_code", "refresh_token"],
         response_types=["code"],
         token_endpoint_auth_method="client_secret_post",
@@ -285,48 +395,125 @@ async def _persist(storage: FileTokenStorage, raw: dict) -> None:
     await storage.set_tokens(tok)
 
 
+
+async def _persist_client(storage: FileTokenStorage, client_id: str, client_secret: str,
+                          callback: str, meta: dict) -> None:
+    """Lưu client vừa đăng ký NGAY, trước khi người dùng đi đăng nhập — nếu không,
+    chạy lại lệnh sẽ đăng ký thêm client mới, để lại rác trên hệ thống TCBS."""
+    storage._data["oauth_meta"] = {k: meta.get(k) for k in
+                                   ("authorization_endpoint", "token_endpoint",
+                                    "registration_endpoint", "issuer")}
+    await storage.set_client_info(OAuthClientInformationFull(
+        client_id=client_id, client_secret=client_secret or None,
+        redirect_uris=[callback], grant_types=["authorization_code", "refresh_token"],
+        response_types=["code"], token_endpoint_auth_method="client_secret_post"))
+
+
 def login_cli() -> int:
-    """Đăng nhập TCBS một lần (OOB). Chạy được ở bất kỳ máy nào có trình duyệt."""
+    """Đăng nhập TCBS một lần (OOB). Chạy được ở bất kỳ máy nào có trình duyệt.
+
+    Luồng chuẩn: đọc metadata OAuth của server -> đăng ký client động nếu chưa có ->
+    authorize (PKCE) -> đổi code lấy token. Không còn dựa vào client dùng chung.
+    """
     bridge = TCBSBridge()
+    meta = discover_oauth_metadata()
+    callback = settings.tcbs_callback_url
+    if meta.get("_fallback"):
+        print("[Cảnh báo] Không đọc được metadata OAuth của server, dùng URL cấu hình sẵn.")
+
+    # client_id: ưu tiên cái đã đăng ký trước đó (trong token file), rồi tới biến môi
+    # trường nếu TCBS cấp riêng, cuối cùng mới tự đăng ký động.
+    saved = asyncio.run(_stored_client(bridge.storage))
+    if saved:
+        client_id, client_secret = saved
+        print(f"[OK] Dùng client đã đăng ký trước đó: {client_id[:8]}…")
+    elif os.getenv("MDS_TCBS_CLIENT_ID"):
+        client_id, client_secret = settings.tcbs_client_id, settings.tcbs_client_secret
+        print(f"[OK] Dùng client từ biến môi trường: {client_id}")
+    else:
+        print(f"[..] Đăng ký client động tại {meta.get('registration_endpoint')}")
+        try:
+            reg = register_client(meta, callback)
+        except (RuntimeError, requests.RequestException) as e:
+            print(f"[LỖI] {e}")
+            return 1
+        client_id, client_secret = reg["client_id"], reg.get("client_secret", "")
+        # Lưu NGAY: đăng ký lại mỗi lần chạy là tạo rác client trên hệ thống TCBS.
+        asyncio.run(_persist_client(bridge.storage, client_id, client_secret,
+                                    callback, meta))
+        print(f"[OK] Đã đăng ký client mới: {client_id[:8]}… (đã lưu vào "
+              f"{bridge.storage.path})")
+
     verifier, challenge = _pkce()
     state = secrets.token_urlsafe(16)
     params = {
         "response_type": "code",
-        "client_id": settings.tcbs_client_id,
-        "redirect_uri": settings.tcbs_callback_url,
+        "client_id": client_id,
+        "redirect_uri": callback,
         "state": state,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
-    auth_url = settings.tcbs_authorize_url + "?" + urlencode(params)
-    print("=== Đăng nhập TCBS (OOB) ===")
-    print("1) Mở URL sau trong TRÌNH DUYỆT BẤT KỲ, đăng nhập TCBS:\n")
-    print("   ", auth_url, "\n")
+    auth_url = meta["authorization_endpoint"] + "?" + urlencode(params)
+    # URL authorize dài ~240 ký tự nên bị TERMINAL NGẮT DÒNG; copy tay từ terminal rất dễ
+    # mất/tráo ký tự (đã xảy ra thật: redirect_uri bị cắt còn "https://mcp.tcbs" -> TCBS
+    # trả invalid_request). Vì vậy: tự mở trình duyệt, đồng thời ghi ra file .url bấm được
+    # và file .txt một dòng — để người dùng KHÔNG phải copy từ màn hình terminal.
+    # Ghi vào logs/ (đã gitignore), KHÔNG ghi vào gốc repo để khỏi lẫn vào commit.
+    url_file = Path(settings.export_dir).parent / "logs" / "tcbs_login_url.txt"
+    link_file = url_file.with_suffix(".url")
+    try:
+        url_file.parent.mkdir(parents=True, exist_ok=True)
+        url_file.write_text(auth_url + "\n", encoding="utf-8")
+        link_file.write_text(f"[InternetShortcut]\nURL={auth_url}\n", encoding="utf-8")
+    except OSError:
+        url_file = link_file = None  # type: ignore[assignment]
+
+    opened = False
     try:
         import webbrowser
-        webbrowser.open(auth_url)
+        opened = webbrowser.open(auth_url)
     except Exception:  # noqa: BLE001
-        pass
+        opened = False
+
+    print("=== Đăng nhập TCBS (OOB) ===")
+    print("1)", "Trình duyệt đã được mở sẵn ở trang đăng nhập TCBS."
+          if opened else "Mở trang đăng nhập TCBS bằng MỘT trong các cách dưới.")
+    if link_file:
+        print(f"   · Bấm đúp file: {link_file}")
+        print(f"   · Hoặc mở file rồi copy nguyên dòng: {url_file}")
+    print("   · ĐỪNG copy URL từ màn hình terminal — nó bị ngắt dòng, dán vào sẽ sai.\n")
     print(f"2) Sau khi đăng nhập, trình duyệt nhảy về {settings.tcbs_callback_url}?code=...")
+    print("   Copy URL đó TỪ THANH ĐỊA CHỈ trình duyệt (chỗ này copy mới chính xác).")
     pasted = input("3) Dán TOÀN BỘ URL callback đó vào đây rồi Enter:\n> ").strip()
+    pasted = pasted.strip('"').strip("'")
 
     q = parse_qs(urlparse(pasted).query)
     code = (q.get("code") or [""])[0]
     st = (q.get("state") or [""])[0]
     if not code:
         print("[LỖI] Không tìm thấy 'code' trong URL đã dán.")
+        if "error" in q or "invalid_request" in pasted:
+            # Ca đã gặp thật: URL authorize bị copy sai từ terminal -> redirect_uri cụt
+            # ("https://mcp.tcbs") -> TCBS trả invalid_request ngay ở trang authorize.
+            print("      Trang TCBS báo lỗi ngay từ bước authorize. Gần như chắc chắn URL")
+            print("      authorize đã bị copy thiếu/sai. Chạy lại lệnh này rồi MỞ BẰNG FILE")
+            print("      .url ở trên, đừng copy URL từ màn hình terminal.")
+        elif pasted and "?" not in pasted:
+            print("      URL dán vào không có phần '?...' — copy thiếu. Copy lại TOÀN BỘ")
+            print("      thanh địa chỉ sau khi trình duyệt nhảy về trang callback.")
         return 1
     if st and st != state:
         print("[LỖI] state không khớp — có thể bị can thiệp. Dừng để an toàn.")
         return 1
 
     r = requests.post(
-        settings.tcbs_token_url,
+        meta["token_endpoint"],
         data={
             "grant_type": "authorization_code", "code": code,
-            "redirect_uri": settings.tcbs_callback_url,
-            "client_id": settings.tcbs_client_id,
-            "client_secret": settings.tcbs_client_secret,
+            "redirect_uri": callback,
+            "client_id": client_id,
+            "client_secret": client_secret,
             "code_verifier": verifier,
         },
         headers={"Content-Type": "application/x-www-form-urlencoded",
@@ -336,7 +523,8 @@ def login_cli() -> int:
     if r.status_code != 200:
         print(f"[LỖI] Đổi token thất bại HTTP {r.status_code}: {r.text[:200]}")
         return 1
-    asyncio.run(_persist(bridge.storage, r.json()))
+    asyncio.run(_persist(bridge.storage, r.json(), client_id, client_secret,
+                         callback, meta))
     print(f"\n[OK] Đã lưu token: {bridge.storage.path}")
     try:
         tools = asyncio.run(bridge.list_tools())
