@@ -186,5 +186,19 @@ def fred(series_id: str, limit: int = 30) -> dict:
     raw = _json(f"{FRED}/series/observations",
                 {"series_id": series_id, "api_key": settings.fred_api_key,
                  "file_type": "json", "sort_order": "desc", "limit": limit}, "FRED")
-    rows = list(reversed(raw.get("observations") or []))
-    return {"series_id": series_id, "count": len(rows), "data": rows, "source": "fred"}
+    rows = []
+    for o in reversed(raw.get("observations") or []):
+        # FRED trả value là CHUỖI, và dùng "." cho ngày không có số liệu (nghỉ lễ,
+        # chưa công bố) — đã gặp thật ở DGS10. Để nguyên thì agent dễ đọc "." thành
+        # 0 hoặc thành số; chuẩn hoá: số thật -> float, thiếu -> null.
+        v = o.get("value")
+        try:
+            val = float(v)
+        except (TypeError, ValueError):
+            val = None
+        rows.append({"date": o.get("date"), "value": val})
+    have = [r for r in rows if r["value"] is not None]
+    return {"series_id": series_id, "count": len(rows),
+            "missing": len(rows) - len(have),
+            "latest": have[-1] if have else None,
+            "data": rows, "source": "fred"}

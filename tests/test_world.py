@@ -84,3 +84,29 @@ def test_live_macro():
 def test_live_sec():
     from market_data.world_service import get_world_service
     assert get_world_service().sec_filings("AAPL", "10-K", 2)["filings"]
+
+
+def test_fred_chuan_hoa_gia_tri_thieu(monkeypatch):
+    """FRED trả value dạng CHUỖI và dùng "." cho ngày không có số liệu (gặp thật ở
+    DGS10). Phải thành float / None, không để nguyên chuỗi."""
+    from market_data.providers.world import macro
+
+    monkeypatch.setattr(macro.settings, "fred_api_key", "x" * 32)
+    # API gọi với sort_order=desc -> mock phải trả MỚI NHẤT TRƯỚC, như thật.
+    monkeypatch.setattr(macro, "_json", lambda *a, **kw: {"observations": [
+        {"date": "2026-10-26", "value": "5"},
+        {"date": "2026-10-23", "value": "."},
+        {"date": "2026-10-22", "value": "4.98"},
+    ]})
+    r = macro.fred("DGS10", 3)
+    assert [x["value"] for x in r["data"]] == [4.98, None, 5.0]
+    assert r["missing"] == 1
+    assert r["latest"] == {"date": "2026-10-26", "value": 5.0}
+
+
+def test_fred_chua_co_key(monkeypatch):
+    from market_data.providers.world import macro
+
+    monkeypatch.setattr(macro.settings, "fred_api_key", "")
+    with pytest.raises(macro.UpstreamError, match="MDS_FRED_API_KEY"):
+        macro.fred("DGS10")

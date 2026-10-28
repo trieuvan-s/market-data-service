@@ -16,7 +16,7 @@ Cung cấp **3 nhóm dữ liệu**:
 | **🌍 Chính sách & vĩ mô** (GDP, CPI, lãi suất, nợ công, tỷ giá) | `/v1/policy/*` | World Bank · IMF · US Treasury · ECB (· FRED) | Không (FRED cần key miễn phí) |
 
 > 📖 **Deploy sang thiết bị khác:** đọc kỹ **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
-> 🏛 Thiết kế: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · Tích hợp agent: **[docs/technical-agent.md](docs/technical-agent.md)** · System prompt 4 agent (Technical/Analyst/Report/Orchestrator): **[docs/agent-prompts.md](docs/agent-prompts.md)**.
+> 🏛 Thiết kế: **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** · Tích hợp agent: **[docs/technical-agent.md](docs/technical-agent.md)** · System prompt 4 agent (Technical/Analyst/Report/Orchestrator): **[docs/agent-prompts.md](docs/agent-prompts.md)** · 🔌 Tích hợp gateway cho service khác: **[docs/gateway-prompt.md](docs/gateway-prompt.md)**.
 
 ---
 
@@ -146,7 +146,7 @@ docker compose down
 | GET | `/v1/policy/macro?indicator=inflation&countries=US;KR;JP;CN&mrv=5` | World Bank: GDP, CPI, lãi suất, nợ công, vốn hoá/GDP… (số **thực hiện**) |
 | GET | `/v1/policy/imf?indicator=govt_debt_pct_gdp&countries=USA/KOR/JPN/CHN` | IMF WEO — có cả **dự báo** các năm tới |
 | GET | `/v1/policy/us/treasury-rates` · `/v1/policy/us/debt` | lãi suất bình quân TPKB Mỹ · nợ công Mỹ theo ngày |
-| GET | `/v1/policy/us/fred/{series_id}` | chuỗi FRED (`DGS10`, `FEDFUNDS`, `CPIAUCSL`) — **cần** `MDS_FRED_API_KEY`, chưa có → 503 |
+| GET | `/v1/policy/us/fred/{series_id}` | chuỗi Mỹ **theo ngày** — đã kiểm chứng chạy: `DGS10`/`DGS2` (lợi suất 10y/2y), `T10Y2Y` (spread), `FEDFUNDS`/`DFF`, `T10YIE`, `CPIAUCSL`, `UNRATE`, `WALCL`. Cần `MDS_FRED_API_KEY`, chưa có → 503 |
 | GET | `/v1/policy/ecb?flow=EXR&key=D.USD.EUR.SP00.A` | ECB SDMX: tỷ giá tham chiếu, lãi suất chính sách |
 
 > **SEC bắt buộc User-Agent kèm email liên hệ thật** (email giả → 403). Chưa đặt thì `/v1/world/sec/*` trả 503 kèm hướng dẫn. Thêm vào `.env`/`settings.env`:
@@ -154,7 +154,7 @@ docker compose down
 >
 > Nguồn **đã thử và loại**: `stooq.com`, `data.nasdaq.com` (chặn bot bằng JS challenge). Yahoo `v7/finance/quote` và `v1/finance/search` **đã bị khoá** (401/rỗng) → snapshot suy ra từ `chart.meta`.
 >
-> 🤖 **Prompt + hợp đồng dữ liệu cho agent/service khác gọi nhóm này:** [docs/world-agent-prompt.md](docs/world-agent-prompt.md)
+> 🤖 **Prompt + hợp đồng dữ liệu cho agent/service khác gọi gateway (cả VN lẫn thế giới):** [docs/gateway-prompt.md](docs/gateway-prompt.md)
 
 ### Tự kiểm tra nguồn (startup + định kỳ)
 
