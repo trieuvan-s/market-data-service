@@ -1,4 +1,7 @@
-"""Market & Sector service — dữ liệu thị trường/dòng tiền từ TCBS MCP (qua bridge FA).
+"""Market & Sector service — dữ liệu thị trường/dòng tiền.
+
+Nguồn: tự tính từ VNDirect/SSI (mặc định, market_derived.py) hoặc TCBS MCP (qua bridge FA) —
+chọn bằng MDS_MARKET_SOURCE. TCBS bị Cloudflare chặn client không phải trình duyệt từ 2026-10-28.
 
 Chuẩn hoá các quirk đã kiểm chứng thật (2026-10-03):
 - getMarketForeignVal trả điểm KHÔNG theo thứ tự ngày, có ngày trùng, cột `av` luỹ kế sai
@@ -9,6 +12,7 @@ Chuẩn hoá các quirk đã kiểm chứng thật (2026-10-03):
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from datetime import datetime
 from typing import Any, Optional
@@ -19,6 +23,7 @@ from .fa_service import FAService, get_fa_service
 EXCHANGES = {"HOSE", "HNX", "UPCOM", "VN30", "HNX30"}
 _ICB = re.compile(r"^\d{4}$")
 _P = "tcinvest-"
+log = logging.getLogger("mds.market")
 
 
 class BadScope(ValueError):
@@ -52,13 +57,14 @@ def _tail(rows: list, days: Optional[int]) -> list:
 class MarketService:
     def __init__(self, fa: Optional[FAService] = None) -> None:
         self._fa = fa or get_fa_service()
+        self._d = None  # DerivedMarket, tạo lười
 
     async def _t(self, name: str, args: dict, ttl: Optional[int] = None) -> Any:
         key = f"mkt:{name}:{sorted(args.items())}"
         return await self._fa._tool(_P + name, args, key, ttl or settings.market_cache_ttl)
 
     # ---------- chuỗi thị trường / ngành ----------
-    async def breadth(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
+    async def _tcbs_breadth(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
         ex, ind = scope(exchange, industry)
         r = await self._t("getMarketBreadth", {"exchange": ex, "industry": ind})
         rows = [{"date": _d(b["t"]), "asof": b["t"], "advancing": b["a"], "declining": b["d"],
@@ -68,7 +74,7 @@ class MarketService:
             x["adv_ratio"] = round(x["advancing"] / n, 4) if n else None
         return {"exchange": ex, "industry": ind, "data": _tail(rows, days)}
 
-    async def foreign(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
+    async def _tcbs_foreign(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
         ex, ind = scope(exchange, industry)
         r = await self._t("getMarketForeignVal", {"exchange": ex, "industry": ind})
         by_date: dict[str, float] = {}
@@ -82,7 +88,7 @@ class MarketService:
                 "note": "net_value>0 = ngoại mua ròng; cumulative tính lại từ chuỗi đã sắp xếp",
                 "data": _tail(rows, days)}
 
-    async def flow(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
+    async def _tcbs_flow(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
         """Giá trị GD / vốn hoá (cường độ dòng tiền) theo ngày."""
         ex, ind = scope(exchange, industry)
         r = await self._t("getFlowMarketValuePercentTrading", {"exchange": ex, "industry": ind})
@@ -91,21 +97,21 @@ class MarketService:
                  "value_to_cap": x["accValuePercent"]} for x in (r.get("result") or [])]
         return {"exchange": ex, "industry": ind, "unit": "VND", "data": _tail(rows, days)}
 
-    async def index(self, exchange="ALL", industry="ALL", days: int = 0) -> dict:
+    async def _tcbs_index(self, exchange="ALL", industry="ALL", days: int = 0) -> dict:
         ex, ind = scope(exchange, industry)
         r = await self._t("getIndustryIndex", {"exchange": ex, "industry": ind})
         rows = [{"time": x["s"], "index": x["i"], "volume": x["v"]} for x in (r.get("data") or [])]
         return {"exchange": ex, "industry": ind, "reference": r.get("referencePrice"),
                 "data": _tail(rows, days)}
 
-    async def leaders(self, exchange="ALL", industry="ALL") -> dict:
+    async def _tcbs_leaders(self, exchange="ALL", industry="ALL") -> dict:
         ex, ind = scope(exchange, industry)
         r = await self._t("getMarketLeader", {"exchange": ex, "industry": ind})
         return {"exchange": ex, "industry": ind, "period": r.get("time"),
                 "top_gain_points": r.get("topInc"), "top_loss_points": r.get("topDesc"),
                 "gainers": r.get("listInc") or [], "losers": r.get("listDesc") or []}
 
-    async def heatmap(self, exchange="ALL", industry="ALL", limit: int = 0,
+    async def _tcbs_heatmap(self, exchange="ALL", industry="ALL", limit: int = 0,
                       sort: str = "mc") -> dict:
         """Heatmap theo cổ phiếu (giá, GTGD, ngoại, RSI, RS...). industry có thể là CSV mã ICB."""
         ex = (exchange or "ALL").upper()
@@ -127,11 +133,11 @@ class MarketService:
         return res
 
     # ---------- ngành ----------
-    async def sector_list(self) -> dict:
+    async def _tcbs_sector_list(self) -> dict:
         r = await self._t("getIndustries", {"x-language": "vi"}, ttl=86400)
         return {"industries": r.get("listIndustry") or []}
 
-    async def money_flow(self, industries: str = "ALL", days: int = 30) -> dict:
+    async def _tcbs_money_flow(self, industries: str = "ALL", days: int = 30) -> dict:
         """FMI: tỷ trọng GTGD của top-5 mã hút tiền trong ngành (0-1)."""
         codes = [c.strip().upper() for c in industries.split(",") if c.strip()]
         if not codes or any(c != "ALL" and not _ICB.match(c) for c in codes):
@@ -142,6 +148,71 @@ class MarketService:
             res[g["industryCode"]] = _tail(
                 [{"date": s["tradingDate"], "fmi": s["fmi"]} for s in g.get("seriesList") or []], days)
         return {"data": res}
+
+    # ---------- định tuyến nguồn ----------
+    # MDS_MARKET_SOURCE: derived (mặc định; tự tính từ VNDirect/SSI) | tcbs | auto (tcbs, lỗi -> derived)
+    def _derived(self):
+        if self._d is None:
+            from .market_derived import DerivedMarket
+            self._d = DerivedMarket()
+        return self._d
+
+    async def _route(self, tcbs, derived) -> dict:
+        mode = settings.market_source
+        if mode == "tcbs":
+            return await tcbs()
+        if mode == "auto":
+            try:
+                return await tcbs()
+            except Exception as e:  # noqa: BLE001 - TCBS chết/bị chặn -> dùng nguồn tự tính
+                log.warning("TCBS market lỗi (%s: %s) -> dùng nguồn tự tính", type(e).__name__, e)
+        res = await derived()
+        res["_source"] = "derived:vndirect+ssi"
+        return res
+
+    async def breadth(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
+        ex, ind = scope(exchange, industry)
+        return await self._route(lambda: self._tcbs_breadth(ex, ind, days),
+                                 lambda: self._derived().breadth(ex, ind, days))
+
+    async def foreign(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
+        ex, ind = scope(exchange, industry)
+        return await self._route(lambda: self._tcbs_foreign(ex, ind, days),
+                                 lambda: self._derived().foreign(ex, ind, days))
+
+    async def flow(self, exchange="ALL", industry="ALL", days: int = 30) -> dict:
+        ex, ind = scope(exchange, industry)
+        return await self._route(lambda: self._tcbs_flow(ex, ind, days),
+                                 lambda: self._derived().flow(ex, ind, days))
+
+    async def index(self, exchange="ALL", industry="ALL", days: int = 0) -> dict:
+        ex, ind = scope(exchange, industry)
+        return await self._route(lambda: self._tcbs_index(ex, ind, days),
+                                 lambda: self._derived().index(ex, ind, days))
+
+    async def leaders(self, exchange="ALL", industry="ALL") -> dict:
+        ex, ind = scope(exchange, industry)
+        return await self._route(lambda: self._tcbs_leaders(ex, ind),
+                                 lambda: self._derived().leaders(ex, ind))
+
+    async def heatmap(self, exchange="ALL", industry="ALL", limit: int = 0,
+                      sort: str = "mc") -> dict:
+        ex = (exchange or "ALL").upper()
+        inds = [i.strip() for i in (industry or "ALL").upper().split(",") if i.strip()] or ["ALL"]
+        for i in inds:
+            scope(ex, i)
+        return await self._route(lambda: self._tcbs_heatmap(ex, industry, limit, sort),
+                                 lambda: self._derived().heatmap(ex, inds, limit, sort))
+
+    async def sector_list(self) -> dict:
+        return await self._route(self._tcbs_sector_list, lambda: self._derived().sector_list())
+
+    async def money_flow(self, industries: str = "ALL", days: int = 30) -> dict:
+        codes = [c.strip().upper() for c in industries.split(",") if c.strip()]
+        if not codes or any(c != "ALL" and not _ICB.match(c) for c in codes):
+            raise BadScope("industries: CSV mã ICB L2 4 số (hoặc ALL)")
+        return await self._route(lambda: self._tcbs_money_flow(industries, days),
+                                 lambda: self._derived().money_flow(codes, days))
 
     # ---------- tổng hợp ----------
     async def market_overview(self, exchange: str = "HOSE") -> dict:

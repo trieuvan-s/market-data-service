@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 from typing import List
 
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -27,7 +28,7 @@ _router = DataRouter()
 
 
 async def _fa(coro):
-    """Bọc lỗi FA: chưa login -> 503, lỗi TCBS -> 502."""
+    """Bọc lỗi FA/market: chưa login TCBS -> 503, lỗi nguồn -> 502."""
     try:
         return await coro
     except NotAuthenticated as e:
@@ -38,7 +39,7 @@ async def _fa(coro):
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"TCBS error: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=502, detail=f"lỗi nguồn dữ liệu: {type(e).__name__}: {e}")
 
 app = FastAPI(title=settings.api_title, version=settings.api_version)
 
@@ -56,6 +57,14 @@ async def _startup() -> None:
     vòng kiểm tra đầu xong.
     """
     await get_health_service().start_background()
+    if settings.market_source != "tcbs":
+        # Làm nóng cache đĩa 60 phiên ở nền: lần gọi đầu với days lớn (cold ~0,25s/ngày) không bị treo
+        async def _prewarm() -> None:
+            try:
+                await get_market_service()._derived()._load(60)
+            except Exception as e:  # noqa: BLE001 - chỉ là tối ưu, không được làm sập service
+                logging.getLogger("mds.market").warning("prewarm market lỗi: %s", e)
+        app.state.market_prewarm = asyncio.create_task(_prewarm())
 
 
 @app.on_event("shutdown")
@@ -154,7 +163,7 @@ async def fa_rating(symbol: str, ftype: str = "TICKER"):
     return await _fa(get_fa_service().rating(symbol, ftype))
 
 
-# ---- Market & Sector (TCBS MCP; cache ngắn MDS_MARKET_CACHE_TTL) ----
+# ---- Market & Sector (MDS_MARKET_SOURCE: derived=VNDirect/SSI | tcbs; cache ngắn MDS_MARKET_CACHE_TTL) ----
 def _m():
     return get_market_service()
 

@@ -93,6 +93,10 @@ hiện tại, cũng đừng trình bày số thực hiện như thể là dự b
    imf/fred/us-treasury-fiscaldata/ecb-sdmx). Trích nguồn theo đúng field đó.
    Riêng /v1/fa/*: "_source":"vnstock" nghĩa là TCBS hỏng và đã chạy dự phòng —
    nói rõ điều đó khi báo cáo.
+   /v1/market/* và /v1/sector/*: "_source":"derived:vndirect+ssi" = số TỰ TÍNH từ dữ
+   liệu từng mã, theo NGÀY (không có điểm trong phiên). Chỉ số ngành là chỉ số tự dựng
+   (gốc 100, theo vốn hoá, "derived":true), đóng góp điểm của leaders là xấp xỉ
+   ("approx":true) — nói rõ khi trích dẫn.
 5. Không có dữ liệu thì nói là không có. KHÔNG suy từ kiến thức nền: giá và số vĩ mô
    trong đầu bạn đã cũ.
 
@@ -203,7 +207,8 @@ print(ta["asof"], ta["close"], ta["rsi14"])
 
 | Mục | Ghi chú |
 |---|---|
-| `/v1/fa/*`, `/v1/market/*`, `/v1/sector/*` | Cần đăng nhập TCBS: `mds-tcbs-login` (tự đăng ký client riêng cho máy). FA có dự phòng vnstock, market/sector **không** |
+| `/v1/fa/*` | Ưu tiên TCBS (`mds-tcbs-login`) nhưng từ 2026-10-28 Cloudflare của TCBS chặn client không phải trình duyệt -> hiện chạy bằng vnstock (`_source:"vnstock"`) |
+| `/v1/market/*`, `/v1/sector/*` | Không cần đăng nhập. `MDS_MARKET_SOURCE=derived` (mặc định: tự tính từ VNDirect + SSI, cache đĩa ở `MDS_MARKET_CACHE_DIR`) / `tcbs` / `auto` (tcbs lỗi -> derived) |
 | `/v1/world/sec/*` | Cần `MDS_SEC_USER_AGENT` kèm email thật, nếu không SEC trả 403 |
 | `/v1/policy/us/fred/*` | Cần `MDS_FRED_API_KEY` (miễn phí) |
 | Token TCBS | `~/.mds/tcbs_tokens.json`, refresh-token rotate theo lượt dùng — **mỗi máy login riêng**, không copy file sang máy khác |

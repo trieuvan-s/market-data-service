@@ -181,6 +181,9 @@ class Settings:
     tcbs_client_secret: str = _get("MDS_TCBS_CLIENT_SECRET", "dummy")
     fa_cache_ttl: int = int(_get("MDS_FA_CACHE_TTL", "21600"))  # 6h; FA đổi theo quý
     market_cache_ttl: int = int(_get("MDS_MARKET_CACHE_TTL", "60"))  # market/sector: đổi liên tục trong phiên
+    # Nguồn market/sector: derived (tự tính từ VNDirect/SSI, mặc định) | tcbs | auto (tcbs -> derived)
+    market_source: str = _get("MDS_MARKET_SOURCE", "derived").lower()
+    market_cache_dir: str = _get("MDS_MARKET_CACHE_DIR", str(_EXE_DIR / "data" / "market"))
     # Tự chuyển vnstock khi TCBS lỗi/chưa login (FA). 1=bật.
     fa_auto_fallback: bool = _get("MDS_FA_AUTO_FALLBACK", "1") == "1"
 

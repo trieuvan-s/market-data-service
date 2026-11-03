@@ -25,6 +25,8 @@ def test_ready_khi_moi_nhom_bat_buoc_co_mot_nguon_ok():
         _p("vndirect", hs.G_EOD_VN, True, lambda: "ok"),
         _p("ssi", hs.G_EOD_VN, True, lambda: (_ for _ in ()).throw(RuntimeError("chết"))),
         _p("yahoo", hs.G_WORLD_PX, True, lambda: "ok"),
+        _p("tcbs-mcp", hs.G_FA_VN, True, lambda: "ok"),
+        _p("vndirect-market", hs.G_MARKET_VN, True, lambda: "ok"),
     ])
     asyncio.run(svc.check())
     ok, info = svc.ready()
@@ -39,6 +41,8 @@ def test_khong_ready_khi_mot_nhom_bat_buoc_chet_het():
         _p("vndirect", hs.G_EOD_VN, True, boom),
         _p("ssi", hs.G_EOD_VN, True, boom),
         _p("yahoo", hs.G_WORLD_PX, True, lambda: "ok"),
+        _p("tcbs-mcp", hs.G_FA_VN, True, lambda: "ok"),
+        _p("vndirect-market", hs.G_MARKET_VN, True, lambda: "ok"),
     ])
     asyncio.run(svc.check())
     ok, info = svc.ready()
@@ -49,6 +53,8 @@ def test_nguon_tuy_chon_chua_cau_hinh_la_skipped_khong_phai_fail():
     svc = _svc([
         _p("yahoo", hs.G_WORLD_PX, True, lambda: "ok"),
         _p("vndirect", hs.G_EOD_VN, True, lambda: "ok"),
+        _p("tcbs-mcp", hs.G_FA_VN, True, lambda: "ok"),
+        _p("vndirect-market", hs.G_MARKET_VN, True, lambda: "ok"),
         _p("sec-edgar", "fa_us", False,
            lambda: (_ for _ in ()).throw(RuntimeError("chưa đặt MDS_SEC_USER_AGENT"))),
     ])
@@ -80,12 +86,14 @@ def test_probe_loi_nang_khong_lam_sap_check():
 
 def test_snapshot_co_truong_can_thiet_va_do_tre():
     svc = _svc([_p("vndirect", hs.G_EOD_VN, True, lambda: "3 nến"),
-                _p("yahoo", hs.G_WORLD_PX, True, lambda: "AAPL")])
+                _p("yahoo", hs.G_WORLD_PX, True, lambda: "AAPL"),
+                _p("tcbs-mcp", hs.G_FA_VN, True, lambda: "ok"),
+                _p("vndirect-market", hs.G_MARKET_VN, True, lambda: "ok")])
     asyncio.run(svc.check())
     snap = svc.snapshot(verbose=True)
     assert snap["ready"] is True and snap["stale"] is False
     assert snap["checks_run"] == 1 and snap["age_sec"] is not None
-    assert snap["summary"]["ok"] == 2
+    assert snap["summary"]["ok"] == 4
     assert snap["sources"]["vndirect"]["latency_ms"] is not None
     assert snap["sources"]["vndirect"]["detail"] == "3 nến"
 
@@ -120,7 +128,9 @@ def test_endpoint_ready_tra_200_khi_du_nguon():
 
     from market_data import api
     svc = _svc([_p("vndirect", hs.G_EOD_VN, True, lambda: "ok"),
-                _p("yahoo", hs.G_WORLD_PX, True, lambda: "ok")])
+                _p("yahoo", hs.G_WORLD_PX, True, lambda: "ok"),
+                _p("tcbs-mcp", hs.G_FA_VN, True, lambda: "ok"),
+                _p("vndirect-market", hs.G_MARKET_VN, True, lambda: "ok")])
     hs._health = svc
     try:
         with TestClient(api.app) as c:
@@ -186,3 +196,47 @@ def test_live_probe_cac_nguon_that():
     asyncio.run(svc.check())
     snap = svc.snapshot()
     assert snap["ready"] is True, snap["sources"]
+
+
+def test_khong_ready_khi_tcbs_fa_chet_du_gia_con_song():
+    boom = lambda: (_ for _ in ()).throw(RuntimeError("HTTP 503"))  # noqa: E731
+    svc = _svc([
+        _p("vndirect", hs.G_EOD_VN, True, lambda: "ok"),
+        _p("yahoo", hs.G_WORLD_PX, True, lambda: "ok"),
+        _p("tcbs-mcp", hs.G_FA_VN, True, boom),
+        _p("vnstock-fa", hs.G_FA_VN, True, boom),
+        _p("vndirect-market", hs.G_MARKET_VN, True, lambda: "ok"),
+    ])
+    asyncio.run(svc.check())
+    ok, info = svc.ready()
+    assert ok is False and info["not_ready"] == [hs.G_FA_VN]
+
+
+def test_probe_tcbs_redirect_ve_trang_chu_la_fail(monkeypatch):
+    import requests
+
+    from market_data import fa_service
+
+    class _R:
+        status_code = 302
+        headers = {"location": "https://www.tcbs.com.vn/", "content-type": "text/html"}
+        text = ""
+
+    monkeypatch.setattr(fa_service.get_fa_service(), "token_present", lambda: True)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _R())
+    with pytest.raises(RuntimeError, match="chuyển hướng"):
+        hs._probe_tcbs()
+
+
+def test_fa_van_ready_khi_tcbs_chet_nhung_vnstock_song():
+    boom = lambda: (_ for _ in ()).throw(RuntimeError("403"))  # noqa: E731
+    svc = _svc([
+        _p("vndirect", hs.G_EOD_VN, True, lambda: "ok"),
+        _p("yahoo", hs.G_WORLD_PX, True, lambda: "ok"),
+        _p("tcbs-mcp", hs.G_FA_VN, True, boom),
+        _p("vnstock-fa", hs.G_FA_VN, True, lambda: "ok"),
+        _p("vndirect-market", hs.G_MARKET_VN, True, lambda: "ok"),
+    ])
+    asyncio.run(svc.check())
+    assert svc.ready()[0] is True
+    assert svc.state.results["tcbs-mcp"].status == hs.FAIL  # vẫn hiện lỗi ở /health/deps

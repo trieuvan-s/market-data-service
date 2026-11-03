@@ -18,11 +18,10 @@ New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 $PidFile = Join-Path $Logs "daemon.pid"
 $LogFile = Join-Path $Logs "daemon.log"
 
-if (Test-Path $PidFile) {
-    $old = Get-Content $PidFile -ErrorAction SilentlyContinue
-    if ($old -and (Get-Process -Id $old -ErrorAction SilentlyContinue)) {
-        Write-Host "Daemon da chay (PID $old). Tat truoc bang stop_daemon.ps1."; return
-    }
+# Idempotent: task watchdog gọi script này định kỳ -> nếu cổng đã có người nghe thì thôi.
+# Kiểm theo CỔNG (không tin riêng pid file: pid cũ có thể đã bị tái dùng hoặc process đã chết).
+if (Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue) {
+    Write-Host "Daemon da chay (cong $Port dang lang nghe). Tat truoc bang stop_daemon.ps1."; return
 }
 
 # Chặn vnai + trỏ token TCBS mặc định (~/.mds) — có thể override bằng env sẵn có.

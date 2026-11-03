@@ -31,7 +31,12 @@ OK, FAIL, SKIPPED = "ok", "fail", "skipped"
 # thiếu FA hay thiếu vĩ mô thì các endpoint khác vẫn phục vụ bình thường.
 G_EOD_VN = "eod_vn"
 G_WORLD_PX = "world_price"
-REQUIRED_GROUPS = (G_EOD_VN, G_WORLD_PX)
+G_FA_VN = "fa_vn"
+G_MARKET_VN = "market_vn"
+# FA VN: cần ÍT NHẤT một nguồn sống (tcbs-mcp hoặc vnstock). Lưu ý vnstock là fallback tuần tự,
+# KHÔNG phải kiểm chứng chéo — nhìn từng nguồn ở /health/deps.
+# Market/sector VN: nguồn tự tính từ VNDirect/SSI (hoặc TCBS nếu MDS_MARKET_SOURCE=tcbs|auto).
+REQUIRED_GROUPS = (G_EOD_VN, G_WORLD_PX, G_FA_VN, G_MARKET_VN)
 
 
 @dataclass
@@ -107,7 +112,10 @@ def _probe_tcbs() -> str:
     if not get_fa_service().token_present():
         raise RuntimeError("chưa đăng nhập TCBS (chạy mds-tcbs-login) -> /v1/fa/* trả 503")
     try:
+        # allow_redirects=False: 2026-10-31 endpoint MCP trả 302 về trang chủ tcbs.com.vn
+        # (HTML 200 nếu đi theo redirect) -> probe cũ báo "ok" trong khi tool MCP không gọi được.
         r = requests.get(settings.tcbs_mcp_url, timeout=settings.health_probe_timeout,
+                         allow_redirects=False,
                          headers={"User-Agent": settings.user_agent,
                                   "Accept": "text/event-stream, application/json"})
     except requests.RequestException as e:
@@ -117,10 +125,39 @@ def _probe_tcbs() -> str:
         raise RuntimeError(
             f"gateway TCBS bị Cloudflare chặn (HTTP {r.status_code}) — /v1/market/*, "
             "/v1/sector/* sẽ lỗi; /v1/fa/* tự chuyển sang vnstock nếu bật fallback")
+    if 300 <= r.status_code < 400:
+        raise RuntimeError(
+            f"endpoint TCBS MCP chuyển hướng (HTTP {r.status_code} -> {r.headers.get('location', '?')}) "
+            "— không còn là endpoint MCP; /v1/market/*, /v1/sector/* lỗi, /v1/fa/* chạy bằng vnstock")
     if r.status_code >= 500:
         raise RuntimeError(f"gateway TCBS lỗi HTTP {r.status_code}")
     # 401/405/400 là BÌNH THƯỜNG ở đây: endpoint sống, chỉ là request rỗng không hợp lệ.
     return f"có token, gateway phản hồi HTTP {r.status_code}"
+
+
+def _probe_vnstock_fa() -> str:
+    """Gọi THẬT một lần (FPT overview): vnstock từng báo 'available' trong khi dữ liệu đã chết."""
+    from .providers.fa import vnstock_provider as vns
+    if not vns.available():
+        raise RuntimeError("vnstock chưa cài/không import được")
+    rows = vns.fa("FPT", "overview")
+    if not rows:
+        raise RuntimeError("vnstock trả rỗng cho FPT overview")
+    return f"FPT overview {len(rows)} dòng"
+
+
+def _probe_market_vn() -> str:
+    """Nguồn market/sector tự tính: phiên gần nhất phải có đủ giá + ngoại + vốn hoá."""
+    from .market_service import get_market_service
+    src = get_market_service()._derived().src
+    d = src.trading_days(1)[-1]
+    day = src.day(d)
+    if not day:
+        raise RuntimeError(f"VNDirect chưa có dữ liệu phiên {d}")
+    n = len(day["rows"])
+    if not day["complete"]:
+        raise RuntimeError(f"phiên {d} thiếu ngoại/vốn hoá ({n} mã giá)")
+    return f"{d}: {n} mã đủ giá+ngoại+vốn hoá"
 
 
 def _probe_sec() -> str:
@@ -166,7 +203,9 @@ def build_probes() -> list[Probe]:
               for p in settings.provider_order]
     probes += [
         Probe("yahoo", G_WORLD_PX, _probe_yahoo, required=True),
-        Probe("tcbs-mcp", "fa_vn", _probe_tcbs),
+        Probe("tcbs-mcp", G_FA_VN, _probe_tcbs, required=True),
+        Probe("vnstock-fa", G_FA_VN, _probe_vnstock_fa, required=True),
+        Probe("vndirect-market", G_MARKET_VN, _probe_market_vn, required=True),
         Probe("sec-edgar", "fa_us", _probe_sec),
         Probe("worldbank", "macro", _probe_worldbank),
         Probe("imf", "macro", _probe_imf),

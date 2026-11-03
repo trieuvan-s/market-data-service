@@ -2,8 +2,15 @@ import asyncio
 
 import pytest
 
+from market_data.config import settings
 from market_data.fa_service import _TTLCache
 from market_data.market_service import BadScope, MarketService, scope
+
+
+@pytest.fixture(autouse=True)
+def _tcbs_source(monkeypatch):
+    """Các test dưới đây kiểm logic chuẩn hoá của đường TCBS; đường derived có file test riêng."""
+    monkeypatch.setattr(settings, "market_source", "tcbs")
 
 
 class FakeFA:
