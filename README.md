@@ -247,6 +247,9 @@ Khác batch (chạy 1 lần cuối ngày), daemon này **chạy nền suốt phi
 hình thành** (O/H/L/C=giá hiện tại/V cộng dồn) vào AmiBroker — đúng vai trò luồng EOD
 của Metakit. Ngoài giờ giao dịch, daemon tự ngủ và kiểm tra định kỳ tới khi mở cửa lại.
 
+> Từ 2026-11-04 daemon này **tắt mặc định** (AmiX cấp EOD cho AmiBroker). EOD qua API gateway
+> (`/v1/ohlcv`, `/v1/data`, `/v1/export/amibroker`) vẫn đầy đủ, không phụ thuộc daemon.
+
 ```powershell
 # chạy nền (Windows) — không tự nạp AmiBroker (mặc định, an toàn để thử trước)
 powershell -ExecutionPolicy Bypass -File surfaces\amibroker\start_eod_daemon.ps1

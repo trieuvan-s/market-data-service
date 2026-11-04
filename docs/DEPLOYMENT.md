@@ -153,7 +153,7 @@ python surfaces\amibroker\verify_ole_import.py --db "E:\Fireant_Database\AmiBrok
 | `fa.authenticated=false` hoặc FA trả `{raw:401}` sau refresh | refresh_token đã chết → chạy lại `mds-tcbs-login`, thay token file, restart |
 | Đổi nguồn giá | sửa `MDS_PROVIDERS` rồi restart |
 | Tắt vnstock fallback | `MDS_FA_AUTO_FALLBACK=0` |
-| Ⓐ EOD daemon: xem log / tắt | `logs\eod_daemon.log` · `stop_eod_daemon.ps1` |
+| Ⓐ EOD daemon (MẶC ĐỊNH TẮT từ 2026-11-04: AmiX cấp EOD cho AmiBroker; task `market-data-eod-daemon` đã Disable, watchdog chỉ giám sát nó khi có `-WatchEod`). Gateway vẫn phục vụ EOD qua `/v1/ohlcv`, `/v1/data`, `/v1/export/amibroker` — không phụ thuộc daemon. Bật lại: `Enable-ScheduledTask market-data-eod-daemon` | xem log / tắt | `logs\eod_daemon.log` · `stop_eod_daemon.ps1` |
 | Ⓐ EOD daemon: bật tự nạp AmiBroker | `start_eod_daemon.ps1 -AutoImport 1 -DbPath "..."` (làm [5] trước) |
 
 ---

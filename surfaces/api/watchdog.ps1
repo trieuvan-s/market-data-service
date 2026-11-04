@@ -5,14 +5,15 @@
     Moi lan chay:
       1. Gateway khong nghe cong, hoac /health/live khong tra loi $MaxLiveFails lan lien tiep (treo)
          -> tat tien trinh uvicorn cu (neu co) va bat lai bang start_daemon.ps1.
-      2. EOD daemon khong chay -> bat lai bang start_eod_daemon.ps1 (-AutoImport 0).
+      2. (Chi khi co -WatchEod) EOD daemon khong chay -> bat lai bang start_eod_daemon.ps1.
+         MAC DINH TAT: EOD cho AmiBroker do dich vu AmiX phu trach; gateway van phuc vu EOD qua API.
       3. Doc /health/deps (khong refresh) -> ghi logs\gateway_status.json (ready, nguon loi, gio)
          va CHI ghi logs\watchdog.log khi trang thai DOI (hoac khi khoi phuc/restart).
 
     Muon TAT han gateway: tat task (Disable-ScheduledTask market-data-api) roi stop_daemon.ps1,
     neu khong watchdog se bat lai trong toi da 5 phut.
 #>
-param([int]$Port = 8000, [string]$BindHost = "127.0.0.1", [int]$MaxLiveFails = 3)
+param([int]$Port = 8000, [string]$BindHost = "127.0.0.1", [int]$MaxLiveFails = 3, [switch]$WatchEod)
 
 $ErrorActionPreference = "Continue"
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path.TrimEnd('\')
@@ -65,10 +66,10 @@ if ($needStart) {
     if ($up) { Log "GATEWAY da len lai"; $state.liveFails = 0 } else { Log "GATEWAY KHOI DONG LAI THAT BAI (sau 40s chua tra loi)" }
 }
 
-# ---- 2. EOD daemon ----
+# ---- 2. EOD daemon (tuy chon: -WatchEod) ----
 $eod = Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
     Where-Object { $_.CommandLine -match 'eod_live_daemon\.py' }
-if (-not $eod) {
+if ($WatchEod -and -not $eod) {
     Log "EOD daemon khong chay -> khoi dong"
     & (Join-Path $Repo "surfaces\amibroker\start_eod_daemon.ps1") -AutoImport 0 | Out-Null
     Start-Sleep 3
