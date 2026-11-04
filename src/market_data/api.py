@@ -38,6 +38,13 @@ async def _fa(coro):
         raise HTTPException(status_code=400, detail=str(e))
     except HTTPException:
         raise
+    except ExceptionGroup as e:
+        # Bridge MCP của TCBS gói lỗi kết nối trong ExceptionGroup (vd Cloudflare chặn) — trả 503
+        # có nghĩa thay vì 502 "unhandled errors in a TaskGroup".
+        leaf = e.exceptions[0] if e.exceptions else e
+        raise HTTPException(status_code=503, detail=(
+            "nguồn TCBS không kết nối được (đang bị chặn/nâng cấp) và endpoint này không có "
+            f"nguồn dự phòng: {type(leaf).__name__}: {str(leaf)[:160]}"))
     except Exception as e:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"lỗi nguồn dữ liệu: {type(e).__name__}: {e}")
 

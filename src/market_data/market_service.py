@@ -222,7 +222,7 @@ class MarketService:
             self.breadth(ex, "ALL", 5), self.foreign(ex, "ALL", 5),
             self.flow(ex, "ALL", 5), self.leaders(ex, "ALL"))
         fd = f["data"]
-        return {"exchange": ex,
+        return {"_source": b.get("_source", "tcbs"), "exchange": ex,
                 "breadth": {"latest": (b["data"] or [None])[-1], "last5": b["data"]},
                 "foreign": {"latest": (fd or [None])[-1],
                             "net_5d": sum(x["net_value"] for x in fd) if fd else None},
@@ -246,7 +246,7 @@ class MarketService:
                          "value": g["value"], "foreign_net_value": g["foreign_net_value"],
                          "fmi": f.get("fmi"), "fmi_date": f.get("date")})
         rows.sort(key=lambda x: x["change_pct"] or 0, reverse=True)
-        return {"unit": "VND", "sectors": rows}
+        return {"_source": hm.get("_source", "tcbs"), "unit": "VND", "sectors": rows}
 
 
 _svc: Optional[MarketService] = None

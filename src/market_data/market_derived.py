@@ -13,7 +13,7 @@ Dữ liệu ngày hôm nay có thể chưa đủ (ngoại/vốn hoá về chậm
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Optional
+from typing import Optional
 
 from .providers.market.vndirect_market import INDEX_SYMBOL, VNDirectMarketSource
 

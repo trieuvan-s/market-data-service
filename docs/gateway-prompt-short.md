@@ -1,0 +1,31 @@
+# Gọi dữ liệu qua MDS Gateway (bản ngắn cho Lead Engineer)
+
+Mọi dữ liệu thị trường lấy qua gateway này, KHÔNG tự gọi VNDirect/SSI/TCBS/Yahoo/SEC/FRED.
+
+**Kết nối:** `http://127.0.0.1:8000` (chỉ localhost, không auth, chỉ `GET`, trả JSON). Spec đầy đủ: `/openapi.json`.
+
+## Trước khi gọi
+- `GET /health/ready` → 200 là đủ nguồn lõi; 503 là thiếu (đọc `not_ready`). Nguồn nào lỗi: `GET /health/deps`.
+- Tình trạng nhanh không cần gọi API: đọc file `D:\market-data-service\logs\gateway_status.json` (`ready`, `failing[]`, `checked_at`).
+
+## Endpoint chính
+| Nhóm | Ví dụ |
+|---|---|
+| Giá VN | `/v1/ohlcv/FPT?days=60` · `/v1/indicators/FPT` (MA/EMA/RSI/MACD/ADX/Stoch) · `/v1/symbols` |
+| Cơ bản (FA) | `/v1/fa/overview/FPT` · `/v1/fa/ratios/FPT?from_year=2023` · `/v1/fa/{income,balance,cashflow}/FPT?period=quarter&from_year=2025` |
+| Thị trường | `/v1/market/overview?exchange=HOSE` · `/v1/market/{breadth,foreign,flow,index,leaders,heatmap}` (exchange: HOSE/HNX/UPCOM/VN30/HNX30) |
+| Ngành (ICB L2) | `/v1/sector/list` · `/v1/sector/overview` · `/v1/sector/money-flow` · `/v1/sector/8300/{breadth,foreign,flow,index,leaders,heatmap}` |
+| Thế giới | `/v1/world/{snapshot,indices,fx,crypto}` · `/v1/world/quote/AAPL` · `/v1/world/ohlcv/AAPL` · `/v1/world/sec/{lookup,filings,concept,frames}` |
+| Vĩ mô/chính sách | `/v1/policy/{macro,imf,ecb}` · `/v1/policy/us/{debt,treasury-rates,fred/DGS10}` |
+
+## Quy tắc bắt buộc
+1. Mỗi response có `source` hoặc `_source`: **trích đúng nguồn đó** khi báo cáo.
+2. `null` = nguồn không có, KHÔNG diễn giải thành 0. Ngoài phiên, số liệu là của ngày giao dịch gần nhất: nói đúng ngày.
+3. `503` = không có nguồn cho yêu cầu này (không retry dồn dập, dùng nguồn khác hoặc báo thiếu). `502` = lỗi nguồn ngoài, thử lại sau. `400` = tham số sai.
+4. Không có dữ liệu thì nói không có, không suy từ kiến thức nền.
+
+## Hiện trạng cần biết (tới khi TCBS thông báo cách kết nối mới)
+- **FA**: `_source:"vnstock"` + `_fallback_from` = TCBS đang không dùng được, đang chạy dự phòng; chỉ **một** nguồn, chưa kiểm chứng chéo → với số liệu quan trọng hãy đối chiếu thêm bên ngoài gateway.
+- **Market/Sector**: `_source:"derived:vndirect+ssi"` = tự tính từ từng mã, theo **ngày** (không có trong phiên). Chỉ số ngành là chỉ số tự dựng (`derived:true`), điểm đóng góp ở `leaders` là xấp xỉ (`approx:true`): nói rõ khi trích dẫn.
+- **Không khả dụng (503)**: `/v1/fa/rating/*` (chỉ có TCBS), `/v1/intraday/*` (chưa cấu hình key realtime).
+- Gateway có watchdog tự bật lại trong ≤ 5 phút; nếu gặp lỗi kết nối, chờ vài phút rồi gọi lại, đừng khởi động thủ công.

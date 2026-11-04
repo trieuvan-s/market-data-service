@@ -20,11 +20,11 @@ New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 $PidFile = Join-Path $Logs "eod_daemon.pid"
 $LogFile = Join-Path $Logs "eod_daemon.log"
 
-if (Test-Path $PidFile) {
-    $old = Get-Content $PidFile -ErrorAction SilentlyContinue
-    if ($old -and (Get-Process -Id $old -ErrorAction SilentlyContinue)) {
-        Write-Host "EOD daemon da chay (PID $old). Tat truoc bang stop_eod_daemon.ps1."; return
-    }
+# Idempotent (watchdog goi dinh ky): kiem theo TIEN TRINH that, khong tin rieng pid file (pid co the bi tai dung).
+$running = Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+    Where-Object { $_.CommandLine -match 'eod_live_daemon\.py' } | Select-Object -First 1
+if ($running) {
+    Write-Host "EOD daemon da chay (PID $($running.ProcessId)). Tat truoc bang stop_eod_daemon.ps1."; return
 }
 
 $script = Join-Path $PSScriptRoot "eod_live_daemon.py"
