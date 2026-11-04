@@ -7,7 +7,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import pytest  # noqa: E402
 
 from market_data.router import DataRouter, describe  # noqa: E402
-from market_data.realtime import RealtimeNotConfigured  # noqa: E402
 
 
 def test_unknown_intent_raises():

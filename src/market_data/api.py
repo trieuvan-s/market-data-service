@@ -15,7 +15,7 @@ import time
 from . import indicators as ind
 from .config import settings
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
-from .models import IndicatorSnapshot, OHLCVResponse
+from .models import OHLCVResponse
 from .fa_service import get_fa_service
 from .health_service import get_health_service
 from .market_service import BadScope, get_market_service

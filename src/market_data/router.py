@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import List, Optional, Tuple
 
 from .models import Bar
-from .realtime import RealtimeNotConfigured, get_realtime_provider
+from .realtime import get_realtime_provider
 from .service import get_service
 
 EOD = "eod"
