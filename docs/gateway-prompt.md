@@ -235,16 +235,66 @@ GET /v1/fa/income/FPT?period=year        # tương tự balance | cashflow
 
 * `key_figures` = khoá chuẩn: **`net_income_parent`** (LNST cổ đông mẹ, tách riêng khỏi `net_income`
   hợp nhất), `pretax_profit`, `total_assets`, `total_equity`, `minority_interest`, `cfo/cfi/cff`.
-  Doanh nghiệp phi tài chính có thêm `revenue, gross_profit, operating_profit, eps_basic,
-  interest_expense, total_liabilities, cash, inventories, short_term_debt, long_term_debt, capex`.
-  Ngân hàng / chứng khoán / bảo hiểm chỉ có khoá chung (không có `revenue`…): giá trị lấy ở `values`
-  theo `itemCode`, tên ở `items`. `company_form`: NON_FINANCE | BANK | SECURITIES | INSURANCE.
+  Bộ khoá giống nhau cho mọi loại hình, khoá không áp dụng là `null` + lý do (xem B3). Giá trị đầy đủ
+  ở `values` theo `itemCode`, tên ở `items`. `company_form`: NON_FINANCE | BANK | SECURITIES | INSURANCE.
 * Khoá không có ở kỳ nào thì `null` (KHÔNG phải 0) và được liệt kê trong `meta.missing_fields`.
 * `GET /v1/fa/ratios/{mã}`: `valuation` (P/E, P/B, P/S, BVPS, dividend_yield của phiên gần nhất,
   `asof` riêng) + `periods[]` chỉ tiêu **tự tính từ BCTC** (ROE, ROA, gross/net margin, D/E; tỷ lệ 0-1).
   ROE/ROA dùng số cuối kỳ (quý dùng LNST 4 quý gần nhất); công thức ở `meta.formulas`. Chưa chuẩn hoá
   EPS/BVPS theo điều chỉnh giá — đừng chia giá adjusted cho EPS ở đây (P1-A sẽ xử lý).
 * Lỗi: 503 khi `?source=vnstock` mà chưa đăng nhập khoá Cộng đồng; 502 khi VNDirect lỗi mạng.
+
+---
+
+## B3. Hợp đồng FA mở rộng (schema=v2, ngành, screen, cổ tức, batch, vĩ mô VN)
+
+**Bộ khoá `key_figures` giờ GIỐNG NHAU cho mọi loại hình** (NON_FINANCE | BANK | SECURITIES | INSURANCE):
+`net_income_parent, net_income, pretax_profit, eps_basic, minority_interest, revenue, gross_profit,
+operating_profit, interest_expense, total_operating_income, net_interest_income, provision_expense` (KQKD);
+`total_assets, total_equity, minority_interest, total_liabilities, cash, inventories, short_term_debt,
+long_term_debt, customer_loans, customer_deposits` (CĐKT); `cfo, cfi, cff, net_cash_change, capex, cash_end` (LCTT).
+Khoá không áp dụng cho loại hình đó (vd `revenue` của ngân hàng, thay bằng `total_operating_income`) là
+`null` và `meta.missing_fields.<khoá>` ghi lý do ("không áp dụng cho loại hình BANK" / "nguồn không có chỉ tiêu
+này cho kỳ nào"). `key_codes.<khoá>` = itemCode VNDirect, hoặc `null` nếu không áp dụng. Độ sâu đã kiểm
+(VNDirect): năm >= 10 (FPT/VCB/BVH 12, SSI 10), quý >= 12 trừ **SSI chỉ 10 quý** (nguồn không có xa hơn).
+
+**P0-B `?schema=v2` (trên `/v1/fa/{overview,ratios,income,balance,cashflow}` và batch):** shape bất biến,
+`_source` chỉ là nhãn. Có `"schema":"v2"`. v2 chỉ phục vụ từ nguồn đã có adapter kiểm chứng:
+BCTC/ratio = VNDirect, overview = vnstock; **không bao giờ fallback ngầm sang nguồn khác shape** — nguồn lỗi
+thì lỗi rõ (502/404), `?source=tcbs|vnstock` trên BCTC khi v2 -> 400. Mặc định (không cờ) = v1, không đổi.
+`overview?schema=v2` -> `{name, short_name, current_price, market_cap, outstanding_shares, exchange, icb_l1..l3, meta.missing_fields}`
+(exchange/ICB là `null` kèm lý do; lấy ở `/v1/reference/{mã}/industry`). Giá/vốn hoá bằng đồng, `asof:null`
+(vnstock không cung cấp ngày: đừng gắn ngày hôm nay).
+
+**P1-B `GET /v1/reference/{mã}/industry?peers_level=2`** -> `{icb:{l1..l4:{code,name}}, exchange, listed_date,
+peers:{level,code,name,count,symbols[]}}`. Peers chỉ gồm **cổ phiếu đang niêm yết** (ngân hàng ICB 8300 = 27 mã).
+**`GET /v1/fa/screen?sector=8300&metrics=roe,pe,pb,net_margin,debt_equity&period=year[&sort=roe&order=desc&limit=5]`**
+-> một lần gọi cả ngành (~2–5 giây, cache 6h): `rows[{symbol,company_form,period,fiscal_date,valuation_asof,<metric>...}]`,
+`stats{<metric>:{n,min,median,max}}` (so với cùng ngành), `meta{missing_fields, null_by_symbol, no_data_symbols}`.
+Metric: roe roa gross_margin net_margin debt_to_equity(=debt_equity) liabilities_to_equity pe pb ps bvps
+dividend_yield eps revenue net_income_parent total_operating_income total_assets total_equity. Tỷ lệ 0-1, không phải %.
+`sector` nhận mã ICB bất kỳ cấp (xem `/v1/sector/list` hoặc `icb` ở reference); tối đa 150 mã. Ngân hàng: `net_margin`,
+`debt_to_equity` là `null` (không có doanh thu/nợ vay kiểu phi tài chính) — đó là `null` có chủ đích, đừng coi là đạt.
+
+**P1-C `GET /v1/fa/dividends/{mã}?years=10`** (VNDirect `events`) -> `events[{type:cash|stock|bonus, ex_date,
+payment_date, record_date:null, cash_dps, stock_ratio, dps_basis, fiscal_year, installment, upcoming, note}]` +
+`annual[{fiscal_year, cash_dps_total, cash_events, stock_events, has_null}]`. **DPS là số gốc, chưa điều chỉnh**
+tách/thưởng. `stock_ratio` = cổ phiếu mới trên 1 cổ phiếu sở hữu (100:15 -> 0.15). `record_date` luôn `null`
+(nguồn không cấp, `meta.missing_fields`). Sự kiện không đọc được năm không vào `annual`
+(`meta.unassigned_events`). Mức không đọc được -> `cash_dps:null` + `unavailable_reason`.
+
+**P1-E `GET /v1/vn/macro` (danh mục) và `/v1/vn/macro/{indicator}`** (policy_rate, interbank_rate, deposit_rate,
+exchange_rate, omo, cpi, credit, money_supply, gdp, import_export, fdi, state_budget, total_investment...): passthrough
+vnstock gen5. **HIỆN 503** vì cần khoá vnstock cấp Cộng đồng trở lên (Own chạy `vnstock register`); chưa kiểm chứng
+shape thật cho tới khi có khoá (cột trả nguyên theo nguồn, NaN -> null). Không có nguồn VN theo tháng/ngày khác
+không cần khoá: World Bank/IMF/FRED chỉ có số năm.
+
+**P2-6 `GET /health/ready?require=eod_vn,fa_vn`** -> `ready` chỉ xét các nhóm đó (`ready_all` = mặc định), kèm
+`require{groups,not_ready}`; nhóm lạ -> 400. **P2-7 batch** `GET /v1/fa/{ratios|income|balance|cashflow}?symbols=A,B,C`
+(tối đa 30 mã, 4 mã song song) -> `{requested,count,data{MÃ:<response như gọi lẻ>},errors{MÃ:{status,detail}}}`; một mã
+lỗi không làm hỏng cả lô. **P2-1** `?source=tcbs|vndirect|vnstock` đã có trên cả income/balance/cashflow/ratios/overview.
+
+---
 
 ---
 

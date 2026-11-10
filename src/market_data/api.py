@@ -48,11 +48,13 @@ async def _fa(coro):
             "nguồn TCBS không kết nối được (đang bị chặn/nâng cấp) và endpoint này không có "
             f"nguồn dự phòng: {type(leaf).__name__}: {str(leaf)[:160]}"))
     except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == "FinfoError" and "không có" in str(e):
+            raise HTTPException(status_code=404, detail=str(e))       # công ước: 404 = không có dữ liệu
         if type(e).__name__ == "EntitlementError":
             # vnstock 5 cấp Khách không có BCTC/ratio: thiếu quyền, không phải lỗi nguồn -> 503, không retry
             raise HTTPException(status_code=503, detail=(
                 "vnstock cần đăng nhập khoá cấp Cộng đồng (chạy `vnstock register` trong terminal) mới có "
-                f"BCTC/ratio; BCTC không cần khoá có ở ?source=vndirect. Chi tiết: {str(e)[:200]}"))
+                f"chức năng này (BCTC/ratio/vĩ mô VN); BCTC không cần khoá có ở ?source=vndirect. Chi tiết: {str(e)[:200]}"))
         raise HTTPException(status_code=502, detail=f"lỗi nguồn dữ liệu: {type(e).__name__}: {e}")
 
 app = FastAPI(title=settings.api_title, version=settings.api_version)
@@ -137,13 +139,24 @@ def health_live() -> dict:
 
 @app.get("/health/ready")
 async def health_ready(response: Response,
-                       refresh: bool = Query(False, description="1 = kiểm tra lại ngay")):
+                       refresh: bool = Query(False, description="1 = kiểm tra lại ngay"),
+                       require: str = Query("", description="CSV nhóm consumer cần (vd eod_vn,fa_vn); rỗng = mặc định")):
     """READINESS — đủ nguồn để phục vụ chưa? Dùng cho load balancer / orchestrator.
-    Trả **503** khi một nhóm nguồn bắt buộc không còn nguồn nào sống."""
+    Trả **503** khi một nhóm nguồn bắt buộc không còn nguồn nào sống. `?require=eod_vn,fa_vn`: consumer tự khai
+    nhóm mình cần — `ready` khi ấy chỉ xét các nhóm đó (`ready_all` vẫn là trạng thái mặc định)."""
     h = get_health_service()
     if refresh or h.state.checked_at is None:
         await h.check(only_required=True)
     snap = h.snapshot(verbose=False)
+    if require.strip():
+        groups = [g.strip() for g in require.split(",") if g.strip()]
+        try:
+            ok, missing = h.ready_for(groups)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        snap["ready_all"] = snap["ready"]
+        snap["ready"] = ok
+        snap["require"] = {"groups": groups, "not_ready": missing or None}
     if not snap["ready"]:
         response.status_code = 503
     return snap
@@ -166,28 +179,117 @@ async def health_deps(refresh: bool = Query(False, description="1 = kiểm tra l
 
 # ---- FA endpoints (Technical agent gọi; nguồn = TCBS MCP qua bridge) ----
 @app.get("/v1/fa/overview/{symbol}")
-async def fa_overview(symbol: str, source: str = "tcbs"):
-    return await _fa(get_fa_service().overview(symbol, source))
+async def fa_overview(symbol: str, source: str = "", schema: str = "v1"):
+    return await _fa(get_fa_service().overview(symbol, source, schema))
 
 
 @app.get("/v1/fa/ratios/{symbol}")
-async def fa_ratios(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
-    return await _fa(get_fa_service().ratios(symbol, period, from_year or None, source))
+async def fa_ratios(symbol: str, period: str = "year", from_year: int = 0, source: str = "",
+                    schema: str = "v1"):
+    return await _fa(get_fa_service().ratios(symbol, period, from_year or None, source, schema))
 
 
 @app.get("/v1/fa/income/{symbol}")
-async def fa_income(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
-    return await _fa(get_fa_service().income(symbol, period, from_year or None, source))
+async def fa_income(symbol: str, period: str = "year", from_year: int = 0, source: str = "",
+                    schema: str = "v1"):
+    return await _fa(get_fa_service().income(symbol, period, from_year or None, source, schema))
 
 
 @app.get("/v1/fa/balance/{symbol}")
-async def fa_balance(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
-    return await _fa(get_fa_service().balance(symbol, period, from_year or None, source))
+async def fa_balance(symbol: str, period: str = "year", from_year: int = 0, source: str = "",
+                     schema: str = "v1"):
+    return await _fa(get_fa_service().balance(symbol, period, from_year or None, source, schema))
 
 
 @app.get("/v1/fa/cashflow/{symbol}")
-async def fa_cashflow(symbol: str, period: str = "year", from_year: int = 0, source: str = "tcbs"):
-    return await _fa(get_fa_service().cashflow(symbol, period, from_year or None, source))
+async def fa_cashflow(symbol: str, period: str = "year", from_year: int = 0, source: str = "",
+                      schema: str = "v1"):
+    return await _fa(get_fa_service().cashflow(symbol, period, from_year or None, source, schema))
+
+
+@app.get("/v1/fa/screen")
+async def fa_screen(sector: str = Query(..., description="mã ICB (vd 8300 = Ngân hàng; xem /v1/sector/list)"),
+                    metrics: str = Query("roe,pe,pb,net_margin,debt_to_equity",
+                                         description="CSV: roe,roa,gross_margin,net_margin,debt_to_equity(debt_equity),"
+                                                     "liabilities_to_equity,pe,pb,ps,bvps,dividend_yield,eps,revenue,"
+                                                     "net_income_parent,total_operating_income,total_assets,total_equity"),
+                    period: str = "year", from_year: int = 0,
+                    sort: str = Query("", description="metric để sắp xếp (null luôn cuối)"),
+                    order: str = "desc", limit: int = Query(0, ge=0)):
+    """FA cả ngành trong MỘT lần gọi (VNDirect, không cần khoá). Kèm stats (n/min/median/max) để so cùng ngành."""
+    return await _fa(get_fa_service().screen(sector, metrics, period, from_year or None, sort, order, limit))
+
+
+@app.get("/v1/reference/{symbol}/industry")
+async def reference_industry(symbol: str, peers_level: int = Query(2, ge=1, le=4,
+                                                                    description="cấp ICB dùng để lấy mã cùng ngành")):
+    """Mã ICB L1-L4 + tên ngành + danh sách mã cùng ngành (chỉ cổ phiếu đang niêm yết) + sàn niêm yết."""
+    return await _fa(get_fa_service().industry(symbol, peers_level))
+
+
+@app.get("/v1/fa/dividends/{symbol}")
+async def fa_dividends(symbol: str, years: int = Query(10, ge=1, le=30)):
+    """Cổ tức tiền mặt / cổ phiếu / thưởng theo sự kiện + tổng theo năm (VNDirect). DPS gốc, chưa điều chỉnh."""
+    return await _fa(get_fa_service().dividends(symbol, years))
+
+
+@app.get("/v1/vn/macro")
+async def vn_macro_catalog():
+    """Danh mục chỉ tiêu vĩ mô Việt Nam (vnstock gen5). Cần tài khoản vnstock: cấp Khách trả 503."""
+    from .providers.fa import vnstock_provider as vns
+    return {"_source": "vnstock", "indicators": vns.macro_catalog(),
+            "note": "Cần khoá vnstock cấp Cộng đồng trở lên (Own chạy `vnstock register`); cấp Khách -> 503."}
+
+
+@app.get("/v1/vn/macro/{indicator}")
+async def vn_macro(indicator: str):
+    """Vĩ mô Việt Nam theo tháng/ngày (lãi suất, CPI, tín dụng, tỷ giá...) — passthrough vnstock gen5, cột theo nguồn."""
+    return await _fa(get_fa_service().vn_macro(indicator))
+
+
+MAX_BATCH = 30
+
+
+async def _batch(kind: str, symbols: str, period: str, from_year: int, source: str, schema: str):
+    syms = list(dict.fromkeys(s.strip().upper() for s in symbols.split(",") if s.strip()))
+    if not 1 <= len(syms) <= MAX_BATCH:
+        raise HTTPException(status_code=400, detail=f"symbols phải có 1..{MAX_BATCH} mã (CSV)")
+    sem = asyncio.Semaphore(4)                       # không dồn dập nguồn ngoài
+
+    async def one(sym: str):
+        async with sem:
+            try:
+                return sym, await _fa(getattr(get_fa_service(), kind)(sym, period, from_year or None, source, schema)), None
+            except HTTPException as e:
+                return sym, None, {"status": e.status_code, "detail": e.detail}
+    res = await asyncio.gather(*[one(s) for s in syms])
+    data = {s: d for s, d, e in res if e is None}
+    errors = {s: e for s, d, e in res if e is not None}
+    return {"requested": len(syms), "count": len(data), "schema": schema, "data": data, "errors": errors or None}
+
+
+@app.get("/v1/fa/ratios")
+async def fa_ratios_batch(symbols: str = Query(..., description=f"CSV tối đa {MAX_BATCH} mã"),
+                          period: str = "year", from_year: int = 0, source: str = "", schema: str = "v1"):
+    return await _batch("ratios", symbols, period, from_year, source, schema)
+
+
+@app.get("/v1/fa/income")
+async def fa_income_batch(symbols: str = Query(..., description=f"CSV tối đa {MAX_BATCH} mã"),
+                          period: str = "year", from_year: int = 0, source: str = "", schema: str = "v1"):
+    return await _batch("income", symbols, period, from_year, source, schema)
+
+
+@app.get("/v1/fa/balance")
+async def fa_balance_batch(symbols: str = Query(..., description=f"CSV tối đa {MAX_BATCH} mã"),
+                           period: str = "year", from_year: int = 0, source: str = "", schema: str = "v1"):
+    return await _batch("balance", symbols, period, from_year, source, schema)
+
+
+@app.get("/v1/fa/cashflow")
+async def fa_cashflow_batch(symbols: str = Query(..., description=f"CSV tối đa {MAX_BATCH} mã"),
+                            period: str = "year", from_year: int = 0, source: str = "", schema: str = "v1"):
+    return await _batch("cashflow", symbols, period, from_year, source, schema)
 
 
 @app.get("/v1/fa/rating/{symbol}")

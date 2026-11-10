@@ -97,6 +97,34 @@ def fa(symbol: str, kind: str, period: str = "year") -> Any:
         return df.to_dict(orient="records")
 
 
+_MACRO = {   # chỉ tiêu -> nhóm của vnstock gen5 (Macro().currency() / Macro().economy()); cần cấp tài khoản, Khách bị chặn
+    **{k: "currency" for k in ("policy_rate", "interbank_rate", "deposit_rate", "interest_rate", "exchange_rate", "omo")},
+    **{k: "economy" for k in ("cpi", "credit", "money_supply", "gdp", "import_export", "fdi", "state_budget",
+                              "total_investment", "industry_prod", "retail", "population_labor")},
+}
+
+
+def macro_catalog() -> dict:
+    return dict(_MACRO)
+
+
+def macro(indicator: str) -> dict:
+    """Vĩ mô Việt Nam (gen5, nguồn [ASEAN]): trả records nguyên trạng của nguồn (chưa chuẩn hoá cột)."""
+    if indicator not in _MACRO:
+        raise ValueError(f"indicator không hợp lệ: {indicator!r}. Hợp lệ: {', '.join(sorted(_MACRO))}")
+    from vnstock import Macro
+    df = getattr(getattr(Macro(), _MACRO[indicator])(), indicator)()
+    if df is None or len(df) == 0:
+        return {"columns": [], "count": 0, "data": []}
+    df = df.copy()
+    if getattr(df.index, "name", None):                    # chỉ mục có tên (thường là ngày/kỳ) -> thành cột
+        df = df.reset_index()
+    df.columns = [".".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in df.columns]
+    df = df.astype(object).where(df.notna(), None)         # NaN -> null (JSON không có NaN)
+    recs = df.to_dict(orient="records")
+    return {"columns": list(df.columns), "count": len(recs), "data": recs}
+
+
 # --- Provider EOD tương thích registry (để dùng như nguồn giá dự phòng) ---
 class VNStockEODProvider:
     name = "vnstock"

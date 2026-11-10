@@ -13,6 +13,7 @@ Mọi dữ liệu thị trường lấy qua gateway này, KHÔNG tự gọi VNDi
 |---|---|
 | Giá VN | `/v1/ohlcv/FPT?days=60` · `/v1/indicators/FPT` (MA/EMA/RSI/MACD/ADX/Stoch) · `/v1/symbols` |
 | Cơ bản (FA) | `/v1/fa/overview/FPT` · `/v1/fa/ratios/FPT?from_year=2023` · `/v1/fa/{income,balance,cashflow}/FPT?period=quarter&from_year=2025` |
+| FA mở rộng | `/v1/reference/FPT/industry` (ICB + mã cùng ngành) · `/v1/fa/screen?sector=8300&metrics=roe,pe,pb` (cả ngành 1 lần) · `/v1/fa/dividends/FPT` · `/v1/fa/ratios?symbols=A,B,C` (batch ≤30) · thêm `?schema=v2` để shape bất biến · `/v1/vn/macro/{chỉ tiêu}` (503 tới khi có khoá vnstock) · `/health/ready?require=eod_vn,fa_vn` |
 | Thị trường | `/v1/market/overview?exchange=HOSE` · `/v1/market/{breadth,foreign,flow,index,leaders,heatmap}` (exchange: HOSE/HNX/UPCOM/VN30/HNX30) |
 | Ngành (ICB L2) | `/v1/sector/list` · `/v1/sector/overview` · `/v1/sector/money-flow` · `/v1/sector/8300/{breadth,foreign,flow,index,leaders,heatmap}` |
 | Thế giới | `/v1/world/{snapshot,indices,fx,crypto}` · `/v1/world/quote/AAPL` · `/v1/world/ohlcv/AAPL` · `/v1/world/sec/{lookup,filings,concept,frames}` |
@@ -25,7 +26,7 @@ Mọi dữ liệu thị trường lấy qua gateway này, KHÔNG tự gọi VNDi
 4. Không có dữ liệu thì nói không có, không suy từ kiến thức nền.
 
 ## Hiện trạng cần biết (tới khi TCBS thông báo cách kết nối mới)
-- **FA**: `_source:"vndirect"` (BCTC, ratio) hoặc `"vnstock"` (overview) + `_fallback_from` = TCBS đang không dùng được, đang chạy dự phòng. Hai nguồn **khác shape** — đọc theo `_source` (xem `docs/gateway-prompt.md` mục B2). BCTC VNDirect dài 12 năm / 5 năm quý, có `net_income_parent` (LNST cổ đông mẹ), mọi trường thiếu là `null`. Mỗi lần gọi chỉ **một** nguồn trả lời, chưa kiểm chứng chéo → với số liệu quan trọng hãy đối chiếu thêm.
+- **FA**: `_source:"vndirect"` (BCTC, ratio) hoặc `"vnstock"` (overview) + `_fallback_from` = TCBS đang không dùng được, đang chạy dự phòng. Hai nguồn **khác shape** ở v1 — muốn shape cố định dùng `?schema=v2` (chỉ VNDirect cho BCTC/ratio, vnstock cho overview, không fallback ngầm); chi tiết `docs/gateway-prompt.md` mục B2/B3. Bộ khoá `key_figures` giống nhau cho mọi loại hình (ngân hàng/CK/bảo hiểm: khoá không áp dụng = `null` + lý do). BCTC VNDirect dài 12 năm / 5 năm quý, có `net_income_parent` (LNST cổ đông mẹ), mọi trường thiếu là `null`. Mỗi lần gọi chỉ **một** nguồn trả lời, chưa kiểm chứng chéo → với số liệu quan trọng hãy đối chiếu thêm.
 - **Market/Sector**: `_source:"derived:vndirect+ssi"` = tự tính từ từng mã, theo **ngày** (không có trong phiên). Chỉ số ngành là chỉ số tự dựng (`derived:true`), điểm đóng góp ở `leaders` là xấp xỉ (`approx:true`): nói rõ khi trích dẫn.
 - **Không khả dụng (503)**: `/v1/fa/rating/*` (chỉ có TCBS), `/v1/intraday/*` (chưa cấu hình key realtime).
 - Gateway có watchdog tự bật lại trong ≤ 5 phút; nếu gặp lỗi kết nối, chờ vài phút rồi gọi lại, đừng khởi động thủ công.

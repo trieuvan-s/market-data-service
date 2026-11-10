@@ -160,17 +160,25 @@ def _probe_vndirect_fa() -> str:
 
 
 def _probe_market_vn() -> str:
-    """Nguồn market/sector tự tính: phiên gần nhất phải có đủ giá + ngoại + vốn hoá."""
+    """Nguồn market/sector tự tính: phiên ĐỦ dữ liệu (giá + ngoại + vốn hoá) gần nhất phải có.
+
+    Phiên hôm nay vừa đóng cửa thường chưa có số ngoại/vốn hoá (về sau vài giờ) -> không được vì thế mà báo nguồn
+    chết cả buổi chiều. Xét tối đa 3 phiên gần nhất: có phiên đủ là sống; phiên mới nhất còn thiếu chỉ ghi chú.
+    """
     from .market_service import get_market_service
     src = get_market_service()._derived().src
-    d = src.trading_days(1)[-1]
-    day = src.day(d)
-    if not day:
-        raise RuntimeError(f"VNDirect chưa có dữ liệu phiên {d}")
-    n = len(day["rows"])
-    if not day["complete"]:
-        raise RuntimeError(f"phiên {d} thiếu ngoại/vốn hoá ({n} mã giá)")
-    return f"{d}: {n} mã đủ giá+ngoại+vốn hoá"
+    days = src.trading_days(3)
+    notes = []
+    for d in reversed(days):
+        day = src.day(d)
+        if not day:
+            notes.append(f"{d}: chưa có dữ liệu")
+            continue
+        n = len(day["rows"])
+        if day["complete"]:
+            return f"{d}: {n} mã đủ giá+ngoại+vốn hoá" + (f" (phiên mới hơn đang cập nhật: {'; '.join(notes)})" if notes else "")
+        notes.append(f"{d}: thiếu ngoại/vốn hoá ({n} mã giá)")
+    raise RuntimeError(f"không có phiên đủ dữ liệu trong {len(days)} phiên gần nhất: {'; '.join(notes)}")
 
 
 def _probe_sec() -> str:
@@ -289,6 +297,14 @@ class HealthService:
         groups = self._groups()
         missing = [g for g in REQUIRED_GROUPS if (groups.get(g) or {}).get("ok", 0) < 1]
         return not missing, {"groups": groups, "not_ready": missing or None}
+
+    def ready_for(self, required: list[str]) -> tuple[bool, list[str]]:
+        """Sẵn sàng theo nhóm do CONSUMER tự khai (mỗi nhóm cần >=1 nguồn ok). Nhóm lạ -> ValueError."""
+        groups = self._groups()
+        unknown = [g for g in required if g not in groups]
+        if unknown:
+            raise ValueError(f"nhóm không tồn tại: {unknown}. Có: {sorted(groups)}")
+        return all(groups[g].get("ok", 0) >= 1 for g in required), [g for g in required if groups[g].get("ok", 0) < 1]
 
     def snapshot(self, verbose: bool = True) -> dict:
         ok_ready, info = self.ready()

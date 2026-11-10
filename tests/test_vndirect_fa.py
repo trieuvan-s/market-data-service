@@ -57,11 +57,18 @@ def test_statement_khong_co_du_lieu_thi_loi(tmp_path, monkeypatch):
         _fa(tmp_path, [], monkeypatch).statement("XXX", "income", "year")
 
 
-def test_ngan_hang_chi_khoa_chung(tmp_path, monkeypatch):
-    rows = [_row(102, 23000, "2025-12-31", 35.0)]
+def test_ngan_hang_cung_bo_khoa_nhung_khong_ap_dung_la_null_co_ly_do(tmp_path, monkeypatch):
+    rows = [_row(102, 23000, "2025-12-31", 35.0), _row(102, 23001, "2025-12-31", 4500.0),
+            _row(102, 421701, "2025-12-31", 90.0)]
     d = _fa(tmp_path, rows, monkeypatch).statement("VCB", "income", "year")
     assert d["company_form"] == "BANK"
-    assert set(d["key_codes"]) == {"net_income_parent", "net_income", "pretax_profit"}   # không có revenue/gross_profit
+    nf = _fa(tmp_path, [_row(2, 23000, "2025-12-31", 1.0)], monkeypatch).statement("FPT", "income", "year")
+    assert set(d["key_codes"]) == set(nf["key_codes"])                        # shape bất biến theo loại hình
+    kf = d["periods"][0]["key_figures"]
+    assert kf["eps_basic"] == 4500.0 and kf["total_operating_income"] == 90.0
+    assert kf["revenue"] is None and "BANK" in d["meta"]["missing_fields"]["revenue"]   # null + lý do, không phải 0
+    assert d["key_codes"]["revenue"] is None and d["key_codes"]["total_operating_income"] == 421701
+    assert "net_interest_income" in d["meta"]["missing_fields"]               # có mã nhưng kỳ này không có số
 
 
 def test_ratios_roe_nam_va_ttm_quy(tmp_path, monkeypatch):
@@ -176,3 +183,270 @@ def test_api_entitlement_error_la_503():
     with pytest.raises(HTTPException) as ei:
         asyncio.run(_fa(boom()))
     assert ei.value.status_code == 503 and "Cộng đồng" in ei.value.detail
+
+
+# ------------------------------------------------------------------ schema=v2 (P0-B): shape bất biến
+def test_v2_bctc_chi_tu_vndirect_khong_goi_tcbs_va_khong_fallback_hinh_khac(monkeypatch):
+    svc = _Svc.make()
+    called = []
+    monkeypatch.setattr(svc, "_vndirect", lambda s, k, p, y: called.append(k) or {"_source": "vndirect", "periods": []})
+    monkeypatch.setattr(svc, "_vnstock", lambda *a: pytest.fail("v2 không được rơi sang vnstock (khác shape)"))
+    svc._bridge = None            # chạm TCBS sẽ AttributeError
+    r = asyncio.run(svc.income("fpt", "quarter", None, "", "v2"))
+    assert r["schema"] == "v2" and r["_source"] == "vndirect" and called == ["income"]
+
+
+def test_v2_vndirect_loi_thi_nem_loi_chu_khong_doi_shape(monkeypatch):
+    svc = _Svc.make()
+
+    def boom(*a):
+        raise vf.FinfoError("HTTP 500")
+    monkeypatch.setattr(svc, "_vndirect", boom)
+    monkeypatch.setattr(svc, "_vnstock", lambda *a: pytest.fail("không fallback ngầm"))
+    with pytest.raises(vf.FinfoError):
+        asyncio.run(svc.ratios("FPT", "year", None, "", "v2"))
+
+
+def test_v2_nguon_khong_co_adapter_la_400_va_schema_sai_la_400():
+    from market_data.market_service import BadScope
+    svc = _Svc.make()
+    with pytest.raises(BadScope, match="vndirect"):
+        asyncio.run(svc.balance("FPT", "year", None, "tcbs", "v2"))
+    with pytest.raises(BadScope, match="vnstock"):
+        asyncio.run(svc.overview("FPT", "tcbs", "v2"))
+    with pytest.raises(BadScope, match="schema không hợp lệ"):
+        asyncio.run(svc.cashflow("FPT", "year", None, "", "v9"))
+
+
+def test_v2_overview_vnstock_chuan_hoa_thieu_la_null_co_ly_do():
+    from market_data.fa_service import normalize_overview_v2
+    raw = {"_source": "vnstock", "symbol": "FPT", "kind": "overview", "_fallback_from": "tcbs:X",
+           "data": [{"symbol": "FPT", "current_price": 50800.0, "market_cap": 9.5e13,
+                     "outstanding_shares": 1885727648, "organ_name": "Công ty Cổ phần FPT", "organ_short_name": None}]}
+    d = normalize_overview_v2(raw)
+    assert d["schema"] == "v2" and d["current_price"] == 50800.0 and d["name"] == "Công ty Cổ phần FPT"
+    assert d["short_name"] is None and "short_name" in d["meta"]["missing_fields"]
+    assert d["exchange"] is None and "reference" in d["meta"]["missing_fields"]["icb_l2"]
+    assert d["_fallback_from"] == "tcbs:X"
+    empty = normalize_overview_v2({"symbol": "XXX", "data": []})
+    assert empty["current_price"] is None and "current_price" in empty["meta"]["missing_fields"]   # không phải 0
+
+
+# ------------------------------------------------------------------ P1-B: phân ngành + screen theo lô
+def _cls_rows():
+    return [{"code": "8300", "level": 2, "name": "Ngân hàng", "name_en": "Banks", "symbols": ["ACB", "VCB", "XXX"]},
+            {"code": "8000", "level": 1, "name": "Tài chính", "name_en": "Fin", "symbols": ["ACB", "VCB", "XXX"]}]
+
+
+def test_industry_tra_ngay_va_peers(tmp_path, monkeypatch):
+    f = vf.VNDirectFA(str(tmp_path))
+    f._cls = (10 ** 12, _cls_rows())                                   # cache còn hạn
+    monkeypatch.setattr(vf, "_get", lambda p, q: {"data": [{"companyName": "NH ACB", "shortName": "ACB",
+                                                            "floor": "HOSE", "status": "listed", "listedDate": "2006-11-21"}]})
+    d = f.industry("acb")
+    assert d["icb"]["l2"] == {"code": "8300", "name": "Ngân hàng"} and d["exchange"] == "HOSE"
+    assert d["peers"]["symbols"] == ["VCB", "XXX"] and d["peers"]["count"] == 2     # không gồm chính nó
+    assert set(d["meta"]["missing_fields"]) == {"l3", "l4"}                          # thiếu cấp -> nói rõ
+    with pytest.raises(ValueError):
+        f.industry("ACB", peers_level=4)
+    with pytest.raises(vf.FinfoError, match="không có phân ngành"):
+        f.industry("ZZZ")
+
+
+def test_screen_mot_lan_goi_ca_nganh_va_null_co_ly_do(tmp_path, monkeypatch):
+    f = vf.VNDirectFA(str(tmp_path))
+    f._models = MODELS
+    f._cls = (10 ** 12, _cls_rows())
+    inc = [_row(102, 23000, "2025-12-31", 30.0), _row(102, 23001, "2025-12-31", 3000.0)]
+    bal = [_row(101, 12700, "2025-12-31", 400.0), _row(101, 14000, "2025-12-31", 200.0)]
+    for r in inc + bal:
+        r["code"] = "ACB"
+    vcb = [dict(r, code="VCB", numericValue=r["numericValue"] * 2) for r in inc + bal]
+    calls = []
+
+    def fake_bulk(path, syms, qfmt, sort, size=10000):
+        calls.append((path, list(syms)))
+        if path == "ratios":
+            return [{"code": "ACB", "ratioCode": "PRICE_TO_EARNINGS", "reportDate": "2026-11-09", "value": 8.0},
+                    {"code": "ACB", "ratioCode": "PRICE_TO_EARNINGS", "reportDate": "2026-11-03", "value": 99.0}]
+        return inc + bal + vcb
+    monkeypatch.setattr(vf, "_bulk", fake_bulk)
+    d = f.screen("8300", ["roe", "pe", "debt_equity", "eps"], "year")
+    assert [c[0] for c in calls] == ["financial_statements", "ratios"] and calls[0][1] == ["ACB", "VCB", "XXX"]
+    rows = {r["symbol"]: r for r in d["rows"]}
+    assert d["count"] == 2 and d["meta"]["no_data_symbols"] == ["XXX"]                 # XXX không có BCTC -> nêu tên, không bịa
+    assert rows["ACB"]["roe"] == round(30 / 200, 6) and rows["ACB"]["eps"] == 3000.0
+    assert rows["ACB"]["pe"] == 8.0 and rows["ACB"]["valuation_asof"] == "2026-11-09"   # lấy số phiên mới nhất, bỏ số cũ
+    assert rows["VCB"]["pe"] is None                                                    # không có định giá -> null, không 0
+    assert d["stats"]["roe"]["n"] == 2 and d["stats"]["pe"]["n"] == 1
+    assert "debt_to_equity" in d["meta"]["missing_fields"] and d["metrics"] == ["roe", "pe", "debt_to_equity", "eps"]
+    with pytest.raises(ValueError, match="metric không hợp lệ"):
+        f.screen("8300", ["alpha"], "year")
+    with pytest.raises(ValueError, match="không có trong bảng phân ngành"):
+        f.screen("9999", ["roe"], "year")
+
+
+def test_bulk_chia_doi_khi_vuot_mot_trang(monkeypatch):
+    seen = []
+
+    def fake_get(path, params, timeout=40):
+        codes = params["q"].split("code:")[1].split("~")[0].split(",")
+        seen.append(codes)
+        rows = [{"code": c, "i": i} for c in codes for i in range(3)]
+        if len(codes) > 2:                                  # trang chỉ chứa 6 dòng nhưng tổng nhiều hơn
+            return {"data": rows[:6], "totalElements": len(rows)}
+        return {"data": rows, "totalElements": len(rows)}
+    monkeypatch.setattr(vf, "_get", fake_get)
+    out = vf._bulk("financial_statements", ["A", "B", "C", "D", "E"], "code:{codes}~x:1", "s")
+    assert sorted({r["code"] for r in out}) == ["A", "B", "C", "D", "E"] and len(out) == 15   # đủ, không trùng
+    assert seen[0] == ["A", "B", "C", "D", "E"] and ["A", "B"] in seen
+
+
+def test_paged_dung_theo_total_elements(monkeypatch):
+    pages = {1: {"data": [1, 2], "totalElements": 3}, 2: {"data": [3]}, 3: {"data": []}}
+    monkeypatch.setattr(vf, "_get", lambda path, p, timeout=40: pages[p["page"]])
+    assert vf._paged("x", "q", "s", size=2) == [1, 2, 3]
+
+
+def test_api_finfo_khong_co_la_404():
+    from fastapi import HTTPException
+
+    from market_data.api import _fa
+
+    async def boom():
+        raise vf.FinfoError("VNDirect finfo không có income year cho XXX từ 2014")
+    with pytest.raises(HTTPException) as ei:
+        asyncio.run(_fa(boom()))
+    assert ei.value.status_code == 404
+
+
+# ------------------------------------------------------------------ P1-C cổ tức
+def _ev(t, ex, note, **kw):
+    return {"code": "FPT", "type": t, "effectiveDate": ex, "note": note, "disclosureDate": kw.pop("disc", ex), **kw}
+
+
+def test_dividends_phan_loai_tien_mat_co_phieu_va_null_co_ly_do(tmp_path, monkeypatch):
+    f = vf.VNDirectFA(str(tmp_path))
+    today = vf.dt.date.today()
+    up = (today + vf.dt.timedelta(days=30)).isoformat()
+    old = (today.replace(year=today.year - 20)).isoformat()
+    rows = [
+        _ev("DIVIDEND", "2025-12-01", "Trả cổ tức đợt 1/2025 (1000 đ/cp)", dividend=1000.0, actualDate="2025-12-12"),
+        _ev("DIVIDEND", "2025-06-12", "Trả cổ tức đợt 2/2024 (1.500 đ/cp)", dividend=None, actualDate="2025-06-20"),
+        _ev("DIVIDEND", "2024-06-01", "Trả cổ tức năm 2023 bằng tiền, tỷ lệ 10%", dividend=None),
+        _ev("DIVIDEND", "2023-06-01", "Trả cổ tức năm 2022", dividend=None),                    # không đọc được mức
+        _ev("STOCKDIV", "2023-07-05", "Trả cổ tức năm 2022,tỷ lệ 100:15"),
+        _ev("KINDDIV", "2025-07-21", "Tỷ lệ 100:10"),                                            # thưởng, không có năm
+        _ev("DIVIDEND", up, "Trả cổ tức đợt 1/2026 (1000 đ/cp)", dividend=1000.0),
+        _ev("DIVIDEND", old, "Trả cổ tức năm 2000 (500 đ/cp)", dividend=500.0),                  # ngoài khoảng years
+        _ev("LISTED", "2025-01-01", "GD bổ sung"),                                               # loại sự kiện khác -> bỏ
+    ]
+    monkeypatch.setattr(vf, "_paged", lambda *a, **k: rows)
+    d = f.dividends("fpt", 10)
+    by = {(e["ex_date"], e["type"]): e for e in d["events"]}
+    assert d["count"] == 7 and d["events"][0]["ex_date"] == up and d["events"][0]["upcoming"] is True
+    assert by[("2025-12-01", "cash")]["cash_dps"] == 1000.0 and by[("2025-12-01", "cash")]["dps_basis"] == "reported"
+    assert by[("2025-12-01", "cash")]["payment_date"] == "2025-12-12" and by[("2025-12-01", "cash")]["record_date"] is None
+    assert by[("2025-06-12", "cash")]["cash_dps"] == 1500.0 and by[("2025-06-12", "cash")]["dps_basis"] == "parsed_note"
+    assert by[("2024-06-01", "cash")]["cash_dps"] == 1000.0 and by[("2024-06-01", "cash")]["dps_basis"].startswith("percent_of_par")
+    nul = by[("2023-06-01", "cash")]
+    assert nul["cash_dps"] is None and "unavailable_reason" in nul                              # null + lý do, không phải 0
+    assert by[("2023-07-05", "stock")]["stock_ratio"] == 0.15 and by[("2025-07-21", "bonus")]["stock_ratio"] == 0.1
+    ann = {a["fiscal_year"]: a for a in d["annual"]}
+    assert ann[2025]["cash_dps_total"] == 1000.0 and ann[2024]["cash_dps_total"] == 1500.0
+    assert ann[2022]["has_null"] is True and ann[2022]["stock_events"] == 1 and 2026 not in ann   # upcoming không vào annual
+    assert d["meta"]["unassigned_events"] == 1 and "record_date" in d["meta"]["missing_fields"]
+
+
+# ------------------------------------------------------------------ P1-E vĩ mô VN (passthrough vnstock)
+def test_vn_macro_passthrough_nan_thanh_null_va_chi_tieu_la_bi_tu_choi(monkeypatch):
+    import sys
+    import types
+
+    import pandas as pd
+
+    from market_data.providers.fa import vnstock_provider as vns
+
+    df = pd.DataFrame({"rate": [4.5, float("nan")]}, index=pd.Index(["2026-10-01", "2026-11-01"], name="date"))
+
+    class _Cur:
+        def policy_rate(self):
+            return df
+    fake = types.SimpleNamespace(Macro=lambda: types.SimpleNamespace(currency=lambda: _Cur(), economy=lambda: None))
+    monkeypatch.setitem(sys.modules, "vnstock", fake)
+    r = vns.macro("policy_rate")
+    assert r["columns"] == ["date", "rate"] and r["count"] == 2
+    assert r["data"][0] == {"date": "2026-10-01", "rate": 4.5} and r["data"][1]["rate"] is None   # NaN -> null
+    with pytest.raises(ValueError, match="indicator không hợp lệ"):
+        vns.macro("bitcoin")
+    assert vns.macro_catalog()["cpi"] == "economy" and vns.macro_catalog()["policy_rate"] == "currency"
+
+
+# ------------------------------------------------------------------ P2-6 ready?require=, P2-7 batch
+def test_ready_for_nhom_tu_khai():
+    from market_data.health_service import HealthService
+    h = HealthService.__new__(HealthService)
+    h._groups = lambda: {"eod_vn": {"ok": 1}, "fa_vn": {"ok": 0, "fail": 2}, "market_vn": {"ok": 1}}
+    assert h.ready_for(["eod_vn", "market_vn"]) == (True, [])
+    assert h.ready_for(["eod_vn", "fa_vn"]) == (False, ["fa_vn"])
+    with pytest.raises(ValueError, match="nhóm không tồn tại"):
+        h.ready_for(["nope"])
+
+
+def test_health_ready_require_qua_http(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from market_data import api
+    from market_data.health_service import HealthService
+    monkeypatch.setattr(HealthService, "_groups", lambda self: {"eod_vn": {"ok": 1}, "fa_vn": {"ok": 0}})
+    c = TestClient(api.app)
+    ok = c.get("/health/ready?require=eod_vn")
+    assert ok.status_code == 200 and ok.json()["ready"] is True and ok.json()["require"]["groups"] == ["eod_vn"]
+    bad = c.get("/health/ready?require=eod_vn,fa_vn")
+    assert bad.status_code == 503 and bad.json()["require"]["not_ready"] == ["fa_vn"]
+    assert c.get("/health/ready?require=zzz").status_code == 400
+
+
+def test_batch_mot_ma_loi_khong_lam_hong_ca_lo(monkeypatch):
+    from fastapi import HTTPException
+
+    from market_data import api
+
+    class _Fake:
+        async def ratios(self, sym, period, from_year, source, schema):
+            if sym == "BAD":
+                raise vf.FinfoError("VNDirect finfo không có income year cho BAD")
+            return {"_source": "vndirect", "symbol": sym, "asof": "2025-12-31"}
+    monkeypatch.setattr(api, "get_fa_service", lambda: _Fake())
+    r = asyncio.run(api._batch("ratios", "fpt, vcb,BAD,fpt", "year", 0, "", "v1"))
+    assert r["requested"] == 3 and r["count"] == 2 and set(r["data"]) == {"FPT", "VCB"}      # trùng mã được gộp
+    assert r["errors"]["BAD"]["status"] == 404
+    with pytest.raises(HTTPException) as ei:
+        asyncio.run(api._batch("ratios", ",".join(f"S{i}" for i in range(31)), "year", 0, "", "v1"))
+    assert ei.value.status_code == 400
+
+
+def test_probe_market_phien_hom_nay_chua_du_thi_dung_phien_truoc(monkeypatch):
+    from market_data import health_service as hs
+
+    class _Src:
+        def trading_days(self, n):
+            return ["2026-11-06", "2026-11-09", "2026-11-10"]
+
+        def day(self, d):
+            return {"2026-11-10": {"rows": [1] * 1517, "complete": False},
+                    "2026-11-09": {"rows": [1] * 1500, "complete": True},
+                    "2026-11-06": {"rows": [1] * 1500, "complete": True}}[d]
+    fake = type("S", (), {"_derived": lambda self: type("D", (), {"src": _Src()})()})()
+    import market_data.market_service as ms
+    monkeypatch.setattr(ms, "get_market_service", lambda: fake)
+    out = hs._probe_market_vn()
+    assert out.startswith("2026-11-09") and "2026-11-10" in out                # sống, kèm ghi chú phiên mới đang cập nhật
+
+    class _Bad(_Src):
+        def day(self, d):
+            return {"rows": [1], "complete": False}
+    fake2 = type("S", (), {"_derived": lambda self: type("D", (), {"src": _Bad()})()})()
+    monkeypatch.setattr(ms, "get_market_service", lambda: fake2)
+    with pytest.raises(RuntimeError, match="không có phiên đủ dữ liệu"):
+        hs._probe_market_vn()

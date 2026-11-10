@@ -138,3 +138,10 @@ def test_middleware_chi_dong_vao_get_v1_json(monkeypatch):
     assert "asof" not in c.get("/health/live").json()
     e = c.get("/v1/ohlcv/ZZZ?days=0")
     assert e.status_code == 422 and "asof" not in e.json()
+
+
+def test_batch_gom_nguon_tu__source_cua_cac_khoi_con():
+    d = stamp("/v1/fa/ratios", {"requested": 2, "count": 2, "data": {
+        "FPT": {"_source": "vndirect", "asof": "2025-12-31"}, "VCB": {"_source": "vndirect", "asof": "2025-09-30"}},
+        "errors": None})
+    assert d["source"] == "vndirect" and d["asof"] == "2025-09-30" and d["currency"] is None

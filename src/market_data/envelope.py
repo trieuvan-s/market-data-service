@@ -63,7 +63,7 @@ def _children_sources(d: dict) -> Optional[str]:
     def walk(o: Any, depth: int) -> None:
         if depth > 3 or not isinstance(o, dict):
             return
-        s = o.get("source")
+        s = o.get("source") or o.get("_source")           # FA/market dùng `_source`, world dùng `source`
         if isinstance(s, str) and s not in seen:
             seen.append(s)
         for v in o.values():
@@ -113,6 +113,10 @@ _RULES: List[tuple] = [
     (r"^/v1/(market|sector/[^/]+)/index$", None,
      {"currency": None, "unit": "điểm chỉ số (tự dựng khi derived); volume = cổ phiếu"}),
     (r"^/v1/sector/money-flow$", None, {"currency": None, "unit": "FMI: tỷ trọng dạng 0-1"}),
+    (r"^/v1/fa/(ratios|income|balance|cashflow)$", None, {"currency": None, "unit": "xem unit/currency của từng mã trong data"}),
+    (r"^/v1/vn/macro$", None, {"catalog": True, "currency": None, "unit": "danh mục chỉ tiêu"}),
+    (r"^/v1/vn/macro/", None, {"currency": None, "unit": "theo chỉ tiêu và cột của nguồn vnstock (chưa chuẩn hoá)"}),
+    (r"^/v1/reference/", None, {"catalog": True, "currency": None, "unit": "danh mục phân ngành/niêm yết (không có đại lượng)"}),
     (r"^/v1/sector/list$", None, {"catalog": True, "source": "mds:catalog"}),
     (r"^/v1/symbols$", None, {"catalog": True, "source": "mds:symbols"}),
     (r"^/v1/world/markets$", None, {"catalog": True, "source": "mds:catalog"}),

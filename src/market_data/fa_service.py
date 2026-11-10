@@ -34,6 +34,25 @@ class _TTLCache:
         self._d[key] = (time.time() + (self.ttl if ttl is None else ttl), val)
 
 
+def normalize_overview_v2(raw: dict) -> dict:
+    """vnstock overview (list 1 dòng) -> shape v2 cố định. Trường nguồn không cấp -> null + lý do (không 0)."""
+    rows = raw.get("data")
+    row = (rows[0] if isinstance(rows, list) and rows else rows) or {}
+    row = row if isinstance(row, dict) else {}
+    f = {"name": row.get("organ_name"), "short_name": row.get("organ_short_name"),
+         "current_price": row.get("current_price"), "market_cap": row.get("market_cap"),
+         "outstanding_shares": row.get("outstanding_shares")}
+    why = "nguồn vnstock (cấp Khách) không cấp; ngành xem /v1/reference/{mã}/industry"
+    missing = {k: ("nguồn không trả giá trị cho mã này" if k in f else why)
+               for k in (*f, "exchange", "icb_l1", "icb_l2", "icb_l3")
+               if (f.get(k) is None)}
+    return {"schema": "v2", "_source": "vnstock", "symbol": raw.get("symbol"), "kind": "overview",
+            "currency": "VND", "unit": "VND (đồng; giá, vốn hoá), số cổ phiếu = cổ phiếu",
+            **f, "exchange": None, "icb_l1": None, "icb_l2": None, "icb_l3": None,
+            "meta": {"missing_fields": missing},
+            **({"_fallback_from": raw["_fallback_from"]} if raw.get("_fallback_from") else {})}
+
+
 class FAService:
     def __init__(self) -> None:
         self._bridge = TCBSBridge()
@@ -141,8 +160,109 @@ class FAService:
             self._tool(tool, args, f"{kind}:{symbol}:{yearly}:{from_year}"),
             symbol, vns_kind, period, from_year)
 
+    # ----- schema=v2: shape BẤT BIẾN, `_source` chỉ là nhãn (P0-B) -----
+    # Chỉ phục vụ từ nguồn đã có adapter kiểm chứng: BCTC/ratio = VNDirect, overview = vnstock.
+    # KHÔNG fallback ngầm sang nguồn có shape khác: lỗi nguồn -> lỗi rõ ràng (502/503), không đổi hình dạng.
+    _V2_SOURCES = {"overview": ("vnstock",), "ratio": ("vndirect",), "income": ("vndirect",),
+                   "balance": ("vndirect",), "cashflow": ("vndirect",)}
+
+    async def _v2(self, symbol: str, kind: str, period: str, from_year: Optional[int], source: str) -> Any:
+        from .market_service import BadScope
+        allowed = self._V2_SOURCES[kind]
+        if source and source not in allowed:
+            raise BadScope(f"schema=v2 cho '{kind}' hiện chỉ có nguồn {'/'.join(allowed)}, không có '{source}' "
+                           "(chưa có adapter đưa nguồn đó về cùng shape). Bỏ ?source= hoặc dùng schema=v1.")
+        symbol = symbol.upper()
+        if kind == "overview":
+            return normalize_overview_v2(await asyncio.to_thread(self._vnstock, symbol, "overview", "year"))
+        res = await asyncio.to_thread(self._vndirect, symbol, kind, period, from_year)
+        return {"schema": "v2", **res}
+
+    @staticmethod
+    def _schema(schema: str) -> str:
+        if schema not in ("v1", "v2"):
+            from .market_service import BadScope
+            raise BadScope(f"schema không hợp lệ: {schema!r} (v1 | v2)")
+        return schema
+
+    # ----- P1-B: tra ngành + screen theo lô (VNDirect finfo, không cần khoá) -----
+    async def industry(self, symbol: str, peers_level: int = 2) -> Any:
+        from .market_service import BadScope
+        from .providers.fa.vndirect_fa import get_vndirect_fa
+        key = f"ind:{symbol.upper()}:{peers_level}"
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        try:
+            res = await asyncio.to_thread(get_vndirect_fa().industry, symbol, peers_level)
+        except ValueError as e:
+            raise BadScope(str(e))
+        self._cache.set(key, res)
+        return res
+
+    async def screen(self, sector: str, metrics: str, period: str = "year", from_year: Optional[int] = None,
+                     sort: str = "", order: str = "desc", limit: int = 0) -> Any:
+        from .market_service import BadScope
+        from .providers.fa.vndirect_fa import get_vndirect_fa
+        if period not in ("year", "quarter"):
+            raise BadScope("period phải là year hoặc quarter")
+        if order not in ("asc", "desc"):
+            raise BadScope("order phải là asc hoặc desc")
+        fa = get_vndirect_fa()
+        ms = [m.strip() for m in metrics.split(",") if m.strip()]
+        key = f"screen:{sector}:{','.join(sorted(ms))}:{period}:{from_year}"
+        res = self._cache.get(key)
+        if res is None:
+            try:
+                res = await asyncio.to_thread(fa.screen, sector, ms, period, from_year)
+            except ValueError as e:
+                raise BadScope(str(e))
+            self._cache.set(key, res)
+        sort = fa.SCREEN_ALIAS.get(sort, sort)
+        if sort and sort not in res["metrics"]:
+            raise BadScope(f"sort={sort!r} phải nằm trong metrics: {res['metrics']}")
+        if not sort and not limit:
+            return res
+        rows = list(res["rows"])
+        if sort:   # None luôn xếp cuối, bất kể chiều sắp xếp
+            have = sorted((r for r in rows if r[sort] is not None), key=lambda r: r[sort], reverse=(order == "desc"))
+            rows = have + [r for r in rows if r[sort] is None]
+        if limit:
+            rows = rows[:limit]
+        return {**res, "rows": rows, "returned": len(rows), "sorted_by": {"metric": sort, "order": order} if sort else None}
+
+    # ----- P1-C cổ tức, P1-E vĩ mô VN -----
+    async def dividends(self, symbol: str, years: int = 10) -> Any:
+        from .providers.fa.vndirect_fa import get_vndirect_fa
+        key = f"div:{symbol.upper()}:{years}"
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        res = await asyncio.to_thread(get_vndirect_fa().dividends, symbol, years)
+        self._cache.set(key, res)
+        return res
+
+    async def vn_macro(self, indicator: str) -> Any:
+        from .market_service import BadScope
+        from .providers.fa import vnstock_provider as vns
+        if not vns.available():
+            raise RuntimeError("vnstock chưa cài")
+        key = f"vnmacro:{indicator}"
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        try:
+            body = await asyncio.to_thread(vns.macro, indicator)
+        except ValueError as e:
+            raise BadScope(str(e))
+        res = {"_source": "vnstock", "indicator": indicator, "group": vns.macro_catalog()[indicator], **body}
+        self._cache.set(key, res)
+        return res
+
     # ----- public (source="tcbs" chính, "vnstock" phụ) -----
-    async def overview(self, symbol: str, source: str = "tcbs") -> Any:
+    async def overview(self, symbol: str, source: str = "", schema: str = "v1") -> Any:
+        if self._schema(schema) == "v2":
+            return await self._v2(symbol, "overview", "year", None, source)
         symbol = symbol.upper()
         if source == "vnstock":
             return self._vnstock(symbol, "overview", "year")
@@ -151,7 +271,9 @@ class FAService:
             symbol, "overview", "year")
 
     async def ratios(self, symbol: str, period: str = "year",
-                     from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+                     from_year: Optional[int] = None, source: str = "", schema: str = "v1") -> Any:
+        if self._schema(schema) == "v2":
+            return await self._v2(symbol, "ratio", period, from_year, source)
         if source == "vnstock":
             return self._vnstock(symbol, "ratio", period)
         if source == "vndirect":
@@ -159,7 +281,9 @@ class FAService:
         return await self._statement("FinancialRatio", symbol, period, from_year)
 
     async def income(self, symbol: str, period: str = "year",
-                     from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+                     from_year: Optional[int] = None, source: str = "", schema: str = "v1") -> Any:
+        if self._schema(schema) == "v2":
+            return await self._v2(symbol, "income", period, from_year, source)
         if source == "vnstock":
             return self._vnstock(symbol, "income", period)
         if source == "vndirect":
@@ -167,7 +291,9 @@ class FAService:
         return await self._statement("IncomeStatement", symbol, period, from_year)
 
     async def balance(self, symbol: str, period: str = "year",
-                      from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+                      from_year: Optional[int] = None, source: str = "", schema: str = "v1") -> Any:
+        if self._schema(schema) == "v2":
+            return await self._v2(symbol, "balance", period, from_year, source)
         if source == "vnstock":
             return self._vnstock(symbol, "balance", period)
         if source == "vndirect":
@@ -175,7 +301,9 @@ class FAService:
         return await self._statement("BalanceSheet", symbol, period, from_year)
 
     async def cashflow(self, symbol: str, period: str = "year",
-                       from_year: Optional[int] = None, source: str = "tcbs") -> Any:
+                       from_year: Optional[int] = None, source: str = "", schema: str = "v1") -> Any:
+        if self._schema(schema) == "v2":
+            return await self._v2(symbol, "cashflow", period, from_year, source)
         if source == "vnstock":
             return self._vnstock(symbol, "cashflow", period)
         if source == "vndirect":
