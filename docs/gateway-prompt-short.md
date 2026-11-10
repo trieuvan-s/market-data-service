@@ -19,13 +19,13 @@ Mọi dữ liệu thị trường lấy qua gateway này, KHÔNG tự gọi VNDi
 | Vĩ mô/chính sách | `/v1/policy/{macro,imf,ecb}` · `/v1/policy/us/{debt,treasury-rates,fred/DGS10}` |
 
 ## Quy tắc bắt buộc
-1. Mỗi response có `source` hoặc `_source`: **trích đúng nguồn đó** khi báo cáo.
+1. Mỗi response 200 của `/v1/*` có 4 khoá cấp cao nhất `source`, `asof`, `currency`, `unit`: **trích đúng `source`, nêu đúng `asof`** (mốc của dữ liệu, không phải ngày gọi). `asof:null` + `asof_note` = nguồn không cho ngày, đừng gắn ngày hôm nay. `currency:null` = nhiều tiền tệ, đọc từng mục. **Cẩn thận 1000 lần:** `price_unit_vnd` = 1 đơn vị giá bằng bao nhiêu đồng — `/v1/ohlcv`, `/v1/indicators` là **1000** (nghìn đồng), `/v1/market`, `/v1/sector`, `/v1/fa/overview` là **1** (đồng). (`_source` vẫn còn, bằng `source`.)
 2. `null` = nguồn không có, KHÔNG diễn giải thành 0. Ngoài phiên, số liệu là của ngày giao dịch gần nhất: nói đúng ngày.
 3. `503` = không có nguồn cho yêu cầu này (không retry dồn dập, dùng nguồn khác hoặc báo thiếu). `502` = lỗi nguồn ngoài, thử lại sau. `400` = tham số sai.
 4. Không có dữ liệu thì nói không có, không suy từ kiến thức nền.
 
 ## Hiện trạng cần biết (tới khi TCBS thông báo cách kết nối mới)
-- **FA**: `_source:"vnstock"` + `_fallback_from` = TCBS đang không dùng được, đang chạy dự phòng; chỉ **một** nguồn, chưa kiểm chứng chéo → với số liệu quan trọng hãy đối chiếu thêm bên ngoài gateway.
+- **FA**: `_source:"vndirect"` (BCTC, ratio) hoặc `"vnstock"` (overview) + `_fallback_from` = TCBS đang không dùng được, đang chạy dự phòng. Hai nguồn **khác shape** — đọc theo `_source` (xem `docs/gateway-prompt.md` mục B2). BCTC VNDirect dài 12 năm / 5 năm quý, có `net_income_parent` (LNST cổ đông mẹ), mọi trường thiếu là `null`. Mỗi lần gọi chỉ **một** nguồn trả lời, chưa kiểm chứng chéo → với số liệu quan trọng hãy đối chiếu thêm.
 - **Market/Sector**: `_source:"derived:vndirect+ssi"` = tự tính từ từng mã, theo **ngày** (không có trong phiên). Chỉ số ngành là chỉ số tự dựng (`derived:true`), điểm đóng góp ở `leaders` là xấp xỉ (`approx:true`): nói rõ khi trích dẫn.
 - **Không khả dụng (503)**: `/v1/fa/rating/*` (chỉ có TCBS), `/v1/intraday/*` (chưa cấu hình key realtime).
 - Gateway có watchdog tự bật lại trong ≤ 5 phút; nếu gặp lỗi kết nối, chờ vài phút rồi gọi lại, đừng khởi động thủ công.

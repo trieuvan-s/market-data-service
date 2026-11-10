@@ -42,7 +42,7 @@ Chi tiết bridge (`market_data/providers/fa/tcbs_mcp.py`):
   **rotation theo lượt dùng** (đã kiểm chứng thực nghiệm 2026-09-19: đăng nhập độc lập ở thiết bị
   khác KHÔNG giết session hiện tại — mỗi login là 1 chuỗi rotation riêng; rủi ro thật là 2 instance
   chạy song song **share chung 1 file token**) → mỗi instance bootstrap token riêng.
-- **Auto-fallback**: TCBS lỗi → `fa_service` tự chuyển **vnstock** (nhãn `_fallback_from`).
+- **Auto-fallback**: TCBS lỗi → `fa_service` tự chuyển **VNDirect finfo** rồi **vnstock** (nhãn `_fallback_from`).
 - **TA**: `/v1/indicators?source=tcbs` dùng `getTechnicalIndicator` của TCBS; mặc định `computed`
   tự tính đủ bộ (đã cross-check khớp TCBS).
 
@@ -60,6 +60,6 @@ Chi tiết bridge (`market_data/providers/fa/tcbs_mcp.py`):
 `market_data.router.DataRouter.get(intent, symbol, ...)`:
 - `eod` → VNDirect/SSI công khai (không key) — dùng cho AmiBroker + PTKT của trợ lý
 - `intraday` / `realtime` → SSI FastConnect / DNSE (cần key) — dùng cho bot
-- `fa` → qua `fa_service` (bridge TCBS + fallback vnstock), endpoint `/v1/fa/*`
+- `fa` → qua `fa_service` (bridge TCBS + fallback VNDirect -> vnstock), endpoint `/v1/fa/*`
 
 Xem trạng thái định tuyến + `fa.authenticated` qua `GET /health`.

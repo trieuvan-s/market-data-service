@@ -7,7 +7,7 @@ Cung cấp **3 nhóm dữ liệu**:
 | Nhóm | Endpoint | Nguồn | Auth |
 |---|---|---|---|
 | **Price / TA** (giá EOD + chỉ báo kỹ thuật) | `/v1/indicators`, `/v1/ohlcv`, `/v1/data` | VNDirect + SSI (+ vnstock dự phòng); TA **tự tính** | Không |
-| **FA** (phân tích cơ bản: BCTC, chỉ số, rating) | `/v1/fa/*` | **TCBS MCP** (chính) + vnstock (dự phòng) | TCBS OAuth (1 lần) |
+| **FA** (phân tích cơ bản: BCTC, chỉ số, rating) | `/v1/fa/*` | **TCBS MCP** (chính) → **VNDirect finfo** (BCTC/ratio) → vnstock (overview) | TCBS OAuth (1 lần); VNDirect không cần |
 | **Market / Sector** (độ rộng, ngoại ròng, dòng tiền ngành, heatmap) | `/v1/market/*`, `/v1/sector/*` | **TCBS MCP** (cache ngắn 60s) | TCBS OAuth |
 | **Realtime / intraday** (cho trading bot) | `/v1/intraday`, `/v1/data?intent=realtime` | SSI FastConnect / DNSE | API key (chưa bật) |
 | **Feed AmiBroker** — batch (1 lần) | CLI `mds-fetch` + Task Scheduler | VNDirect + SSI | Không |
@@ -27,7 +27,8 @@ Cung cấp **3 nhóm dữ liệu**:
 | **VNDirect** dchart | Giá EOD (cổ phiếu/chỉ số/phái sinh) | Giá **chính** | Không |
 | **SSI** iBoard | Giá EOD | Dự phòng giá | Không |
 | **TCBS MCP** (tcinvest) | **FA sâu** + rating; TA precomputed (`?source=tcbs`) | FA **chính** | OAuth (tài khoản TCBS của bạn) |
-| **vnstock** (VCI) | FA + giá | **Dự phòng** (opt-in / auto-fallback) | Không (free 4 kỳ) |
+| **VNDirect finfo** | BCTC (KQKD/CĐKT/LCTT) 12 năm + ratio tự tính + P/E, P/B | FA **dự phòng chính** khi TCBS ngưng | Không |
+| **vnstock** 5.x (VCI) | overview + giá | **Dự phòng** (BCTC/ratio cần khoá Cộng đồng) | `vnstock register` cho BCTC |
 
 **TA (chỉ báo)** được **tự tính** từ giá bằng `indicators.py` — đủ bộ thông dụng, đã cross-check khớp TCBS:
 `SMA & EMA (10/20/50/100/200)`, `Bollinger`, `MACD`, `RSI`, `ATR`, `ADX`, `Stochastic %K/%D`.
@@ -42,9 +43,9 @@ src/market_data/            # CORE (thư viện dùng chung)
   indicators.py             # TA thuần Python (SMA/EMA/RSI/MACD/BB/ATR/ADX/Stoch)
   service.py                # fetch giá EOD + fallback đa nguồn
   router.py                 # DataRouter: chọn nguồn theo intent
-  fa_service.py             # FA: bridge TCBS + cache + auto bank/nonbank + fallback vnstock
+  fa_service.py             # FA: bridge TCBS + cache + auto bank/nonbank + fallback VNDirect -> vnstock
   realtime.py               # SSI/DNSE intraday (stub, cần key)
-  providers/                # eod: vndirect, ssi, vnstock; fa: tcbs_mcp, vnstock_provider
+  providers/                # eod: vndirect, ssi, vnstock; fa: tcbs_mcp, vndirect_fa, vnstock_provider
   exporters/amibroker.py    # CSV + .format cho AmiBroker
   api.py                    # ASGI app (FastAPI)
   cli.py / client.py        # mds-fetch / mds-indicators / mds-tcbs-login

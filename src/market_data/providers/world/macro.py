@@ -171,10 +171,17 @@ def ecb(flow_ref: str = "EXR", key: str = "D.JPY.EUR.SP00.A", last_n: int = 10) 
 def crypto(ids: str = "bitcoin,ethereum", vs: str = "usd") -> dict:
     raw = _json(f"{COINGECKO}/simple/price",
                 {"ids": ids, "vs_currencies": vs, "include_24hr_change": "true",
-                 "include_market_cap": "true"}, "CoinGecko")
+                 "include_market_cap": "true", "include_last_updated_at": "true"}, "CoinGecko")
     if not raw:
         raise UpstreamError(f"CoinGecko không có dữ liệu cho {ids}")
-    return {"data": raw, "source": "coingecko"}
+    out = {"data": raw, "source": "coingecko", "currency": vs.split(",")[0].upper() if "," not in vs else None}
+    # mốc cập nhật THẬT do CoinGecko trả (unix, UTC) — lấy cái cũ nhất để không báo mới hơn thực tế
+    ts = [v["last_updated_at"] for v in raw.values() if isinstance(v, dict) and v.get("last_updated_at")]
+    if ts:
+        import datetime as _dt
+        t = _dt.datetime.fromtimestamp(min(ts), _dt.timezone.utc)
+        out["asof"], out["asof_time"] = t.strftime("%Y-%m-%d"), t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return out
 
 
 # ------------------------------------------------------------------ FRED

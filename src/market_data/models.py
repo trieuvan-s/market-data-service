@@ -66,3 +66,4 @@ class IndicatorSnapshot(BaseModel):
     stoch_k: Optional[float] = None
     stoch_d: Optional[float] = None
     vol_avg20: Optional[float] = None
+    currency: Optional[str] = None   # tiền tệ niêm yết (chỉ world; VN do envelope gắn VND)

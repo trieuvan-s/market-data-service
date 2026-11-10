@@ -184,6 +184,7 @@ class Settings:
     # Nguồn market/sector: derived (tự tính từ VNDirect/SSI, mặc định) | tcbs | auto (tcbs -> derived)
     market_source: str = _get("MDS_MARKET_SOURCE", "derived").lower()
     market_cache_dir: str = _get("MDS_MARKET_CACHE_DIR", str(_EXE_DIR / "data" / "market"))
+    fa_cache_dir: str = _get("MDS_FA_CACHE_DIR", str(_EXE_DIR / "data" / "fa"))   # bảng tên chỉ tiêu BCTC (VNDirect)
     # Tự chuyển vnstock khi TCBS lỗi/chưa login (FA). 1=bật.
     fa_auto_fallback: bool = _get("MDS_FA_AUTO_FALLBACK", "1") == "1"
 

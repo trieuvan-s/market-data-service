@@ -146,7 +146,9 @@ class WorldService:
                    resolution: str = "1d"):
         """TA tự tính bằng indicators.py — cùng bộ chỉ báo như cổ phiếu VN."""
         res = self.ohlcv(symbol, market, days=days, resolution=resolution)
-        return ind.snapshot(res["symbol"], "yahoo", res["bars"])
+        snap = ind.snapshot(res["symbol"], "yahoo", res["bars"])
+        snap.currency = res.get("currency")          # giá/MA/EMA... cùng tiền tệ niêm yết của mã
+        return snap
 
     def indices(self, market: str = "") -> dict:
         """Snapshot các chỉ số chính. Không truyền market -> cả 4 thị trường."""

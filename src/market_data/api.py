@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 from typing import List
 
-from fastapi import FastAPI, HTTPException, Query, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -14,6 +15,7 @@ import time
 
 from . import indicators as ind
 from .config import settings
+from .envelope import stamp
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
 from .models import OHLCVResponse
 from .fa_service import get_fa_service
@@ -46,9 +48,32 @@ async def _fa(coro):
             "nguồn TCBS không kết nối được (đang bị chặn/nâng cấp) và endpoint này không có "
             f"nguồn dự phòng: {type(leaf).__name__}: {str(leaf)[:160]}"))
     except Exception as e:  # noqa: BLE001
+        if type(e).__name__ == "EntitlementError":
+            # vnstock 5 cấp Khách không có BCTC/ratio: thiếu quyền, không phải lỗi nguồn -> 503, không retry
+            raise HTTPException(status_code=503, detail=(
+                "vnstock cần đăng nhập khoá cấp Cộng đồng (chạy `vnstock register` trong terminal) mới có "
+                f"BCTC/ratio; BCTC không cần khoá có ở ?source=vndirect. Chi tiết: {str(e)[:200]}"))
         raise HTTPException(status_code=502, detail=f"lỗi nguồn dữ liệu: {type(e).__name__}: {e}")
 
 app = FastAPI(title=settings.api_title, version=settings.api_version)
+
+
+@app.middleware("http")
+async def _envelope(request: Request, call_next):
+    """P0-C: gắn source/asof/currency/unit vào MỌI response JSON 200 của GET /v1/* (xem envelope.py)."""
+    resp = await call_next(request)
+    if (request.method != "GET" or not request.url.path.startswith("/v1/")
+            or resp.status_code != 200 or "application/json" not in resp.headers.get("content-type", "")):
+        return resp
+    body = b"".join([c async for c in resp.body_iterator])
+    try:
+        out = json.dumps(stamp(request.url.path, json.loads(body)), ensure_ascii=False,
+                         separators=(",", ":")).encode()
+    except Exception:  # noqa: BLE001 - envelope chỉ là lớp bổ sung, không được làm hỏng dữ liệu gốc
+        logging.getLogger("mds.envelope").exception("stamp lỗi %s", request.url.path)
+        out = body
+    headers = {k: v for k, v in resp.headers.items() if k.lower() != "content-length"}
+    return Response(out, status_code=resp.status_code, headers=headers)
 
 from .api_world import router as world_router  # noqa: E402  (sau khi app đã tạo)
 

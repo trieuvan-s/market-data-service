@@ -33,8 +33,8 @@ G_EOD_VN = "eod_vn"
 G_WORLD_PX = "world_price"
 G_FA_VN = "fa_vn"
 G_MARKET_VN = "market_vn"
-# FA VN: cần ÍT NHẤT một nguồn sống (tcbs-mcp hoặc vnstock). Lưu ý vnstock là fallback tuần tự,
-# KHÔNG phải kiểm chứng chéo — nhìn từng nguồn ở /health/deps.
+# FA VN: cần ÍT NHẤT một nguồn sống (tcbs-mcp, vndirect-fa hoặc vnstock-fa). Chúng là fallback tuần
+# tự, KHÔNG phải kiểm chứng chéo — nhìn từng nguồn ở /health/deps.
 # Market/sector VN: nguồn tự tính từ VNDirect/SSI (hoặc TCBS nếu MDS_MARKET_SOURCE=tcbs|auto).
 REQUIRED_GROUPS = (G_EOD_VN, G_WORLD_PX, G_FA_VN, G_MARKET_VN)
 
@@ -136,14 +136,27 @@ def _probe_tcbs() -> str:
 
 
 def _probe_vnstock_fa() -> str:
-    """Gọi THẬT một lần (FPT overview): vnstock từng báo 'available' trong khi dữ liệu đã chết."""
+    """Gọi THẬT một lần (FPT overview): vnstock từng báo 'available' trong khi dữ liệu đã chết.
+    Ghi kèm thế hệ vnstock + quyền BCTC để /health/deps phân biệt gen4 chết với gen5 chưa đăng nhập."""
     from .providers.fa import vnstock_provider as vns
     if not vns.available():
         raise RuntimeError("vnstock chưa cài/không import được")
     rows = vns.fa("FPT", "overview")
     if not rows:
         raise RuntimeError("vnstock trả rỗng cho FPT overview")
-    return f"FPT overview {len(rows)} dòng"
+    note = f"vnstock {vns.version()}: FPT overview {len(rows)} dòng"
+    try:
+        vns.fa("FPT", "income", "year")
+    except Exception as e:  # noqa: BLE001
+        if type(e).__name__ != "EntitlementError":
+            raise
+        note += " (BCTC cần đăng nhập khoá Cộng đồng — đang dùng VNDirect cho BCTC)"
+    return note
+
+
+def _probe_vndirect_fa() -> str:
+    from .providers.fa.vndirect_fa import get_vndirect_fa
+    return get_vndirect_fa().probe(settings.health_probe_symbol)
 
 
 def _probe_market_vn() -> str:
@@ -204,6 +217,7 @@ def build_probes() -> list[Probe]:
     probes += [
         Probe("yahoo", G_WORLD_PX, _probe_yahoo, required=True),
         Probe("tcbs-mcp", G_FA_VN, _probe_tcbs, required=True),
+        Probe("vndirect-fa", G_FA_VN, _probe_vndirect_fa, required=True),
         Probe("vnstock-fa", G_FA_VN, _probe_vnstock_fa, required=True),
         Probe("vndirect-market", G_MARKET_VN, _probe_market_vn, required=True),
         Probe("sec-edgar", "fa_us", _probe_sec),

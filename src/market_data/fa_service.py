@@ -7,6 +7,7 @@ Worker chỉ gọi REST /v1/fa/* — không đụng OAuth.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any, Optional
 
@@ -70,17 +71,43 @@ class FAService:
         data = vns.fa(symbol, kind, period)
         return {"_source": "vnstock", "symbol": symbol.upper(), "kind": kind, "data": data}
 
-    async def _tcbs_or_vnstock(self, tcbs_coro, symbol: str, vns_kind: str, period: str):
-        """Chạy TCBS; nếu lỗi và bật auto-fallback -> vnstock (gắn nhãn _source, _fallback)."""
+    def _vndirect(self, symbol: str, kind: str, period: str, from_year: Optional[int]) -> Any:
+        """Nguồn VNDirect finfo: BCTC + chỉ tiêu tự tính, không cần khoá. kind: income|balance|cashflow|ratio."""
+        from .providers.fa.vndirect_fa import get_vndirect_fa
+        fa = get_vndirect_fa()
+        if kind == "ratio":
+            return fa.ratios(symbol, period, from_year)
+        if kind in ("income", "balance", "cashflow"):
+            return fa.statement(symbol, kind, period, from_year)
+        raise RuntimeError(f"VNDirect finfo không có dữ liệu '{kind}'")
+
+    async def _fallbacks(self, symbol: str, kind: str, period: str, from_year: Optional[int],
+                         origin: str):
+        """TCBS lỗi -> thử lần lượt VNDirect (BCTC đầy đủ, không khoá) rồi vnstock. Gắn _fallback_from."""
+        last: Optional[Exception] = None
+        chain = [("vndirect", lambda: self._vndirect(symbol, kind, period, from_year)),
+                 ("vnstock", lambda: self._vnstock(symbol, kind, period))]
+        for name, fn in chain:
+            try:
+                res = await asyncio.to_thread(fn)
+            except Exception as e:  # noqa: BLE001
+                last = e
+                origin += f" -> {name}:{type(e).__name__}"
+                continue
+            res["_fallback_from"] = origin
+            return res
+        raise last  # type: ignore[misc]
+
+    async def _tcbs_or_fallback(self, tcbs_coro, symbol: str, kind: str, period: str,
+                                from_year: Optional[int] = None):
+        """Chạy TCBS; nếu lỗi và bật auto-fallback -> VNDirect -> vnstock (nhãn _source, _fallback_from)."""
         try:
             return await tcbs_coro
         except Exception as e:  # noqa: BLE001
-            from .providers.fa import vnstock_provider as vns
-            if settings.fa_auto_fallback and vns.available():
-                res = self._vnstock(symbol, vns_kind, period)
-                res["_fallback_from"] = f"tcbs:{type(e).__name__}"
-                return res
-            raise
+            if not settings.fa_auto_fallback:
+                raise
+            return await self._fallbacks(symbol.upper(), kind, period, from_year,
+                                         f"tcbs:{type(e).__name__}")
 
     async def technical(self, symbol: str) -> Any:
         """TA precomputed từ TCBS (source=tcbs cho /v1/indicators)."""
@@ -110,16 +137,16 @@ class FAService:
             args["fromYear"] = from_year
         vns_kind = {"FinancialRatio": "ratio", "IncomeStatement": "income",
                     "BalanceSheet": "balance", "CashFlow": "cashflow"}[kind]
-        return await self._tcbs_or_vnstock(
+        return await self._tcbs_or_fallback(
             self._tool(tool, args, f"{kind}:{symbol}:{yearly}:{from_year}"),
-            symbol, vns_kind, period)
+            symbol, vns_kind, period, from_year)
 
     # ----- public (source="tcbs" chính, "vnstock" phụ) -----
     async def overview(self, symbol: str, source: str = "tcbs") -> Any:
         symbol = symbol.upper()
         if source == "vnstock":
             return self._vnstock(symbol, "overview", "year")
-        return await self._tcbs_or_vnstock(
+        return await self._tcbs_or_fallback(
             self._tool("tcinvest-getTickerOverview", {"ticker": symbol}, f"ov:{symbol}"),
             symbol, "overview", "year")
 
@@ -127,24 +154,32 @@ class FAService:
                      from_year: Optional[int] = None, source: str = "tcbs") -> Any:
         if source == "vnstock":
             return self._vnstock(symbol, "ratio", period)
+        if source == "vndirect":
+            return await asyncio.to_thread(self._vndirect, symbol, "ratio", period, from_year)
         return await self._statement("FinancialRatio", symbol, period, from_year)
 
     async def income(self, symbol: str, period: str = "year",
                      from_year: Optional[int] = None, source: str = "tcbs") -> Any:
         if source == "vnstock":
             return self._vnstock(symbol, "income", period)
+        if source == "vndirect":
+            return await asyncio.to_thread(self._vndirect, symbol, "income", period, from_year)
         return await self._statement("IncomeStatement", symbol, period, from_year)
 
     async def balance(self, symbol: str, period: str = "year",
                       from_year: Optional[int] = None, source: str = "tcbs") -> Any:
         if source == "vnstock":
             return self._vnstock(symbol, "balance", period)
+        if source == "vndirect":
+            return await asyncio.to_thread(self._vndirect, symbol, "balance", period, from_year)
         return await self._statement("BalanceSheet", symbol, period, from_year)
 
     async def cashflow(self, symbol: str, period: str = "year",
                        from_year: Optional[int] = None, source: str = "tcbs") -> Any:
         if source == "vnstock":
             return self._vnstock(symbol, "cashflow", period)
+        if source == "vndirect":
+            return await asyncio.to_thread(self._vndirect, symbol, "cashflow", period, from_year)
         return await self._statement("CashFlow", symbol, period, from_year)
 
     async def rating(self, symbol: str, ftype: str = "TICKER") -> Any:

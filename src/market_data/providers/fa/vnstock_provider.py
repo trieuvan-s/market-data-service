@@ -4,7 +4,9 @@ QUAN TRỌNG: set guard chặn vnai TRƯỚC khi import vnstock, để vnai KHÔ
 ~/.claude/CLAUDE.md / AGENTS.md và tắt telemetry. Vì vậy module này tự set env ở
 đầu file, trước khi import.
 
-vnstock <=3.13 (chạy trên venv 3.12). Bản community giới hạn FA 4 kỳ.
+Chạy được trên vnstock gen4 (4.x, hết hạn 10/11/2026) và gen5 (5.x): cả hai giữ namespace
+`vnstock.api.*`. Gen5 cấp Khách chỉ có giá + overview; BCTC/ratio cần `vnstock register`
+(EntitlementError) -> FA VN dùng VNDirect finfo (vndirect_fa.py) làm nguồn BCTC chính khi TCBS ngưng.
 """
 from __future__ import annotations
 
@@ -32,6 +34,15 @@ def available() -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+
+
+def version() -> str:
+    """Bản vnstock đã cài (gen4 không có vnstock.__version__ nên đọc từ metadata gói)."""
+    try:
+        from importlib.metadata import version as _v
+        return _v("vnstock")
+    except Exception:  # noqa: BLE001
+        return "?"
 
 
 def _to_bars(df) -> List[Bar]:

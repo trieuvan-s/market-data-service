@@ -91,14 +91,24 @@ hiện tại, cũng đừng trình bày số thực hiện như thể là dự b
    "latest" là điểm có số gần nhất. Dùng "latest", đừng lấy bừa phần tử cuối.
 4. Mỗi response có "source" (tcbs/vnstock/vndirect/ssi/yahoo/sec-edgar/worldbank/
    imf/fred/us-treasury-fiscaldata/ecb-sdmx). Trích nguồn theo đúng field đó.
-   Riêng /v1/fa/*: "_source":"vnstock" nghĩa là TCBS hỏng và đã chạy dự phòng —
-   nói rõ điều đó khi báo cáo.
+   Riêng /v1/fa/*: "_source":"vndirect" hoặc "vnstock" kèm "_fallback_from" nghĩa là TCBS
+   hỏng và đã chạy dự phòng — nói rõ điều đó khi báo cáo. Hai nguồn này KHÁC shape nhau
+   (xem mục "FA từ VNDirect" bên dưới); đọc theo "_source", chưa phải shape thống nhất (P0-B).
+   Hiện chỉ MỘT nguồn trả mỗi lần gọi (fallback tuần tự), chưa kiểm chứng chéo.
    /v1/market/* và /v1/sector/*: "_source":"derived:vndirect+ssi" = số TỰ TÍNH từ dữ
    liệu từng mã, theo NGÀY (không có điểm trong phiên). Chỉ số ngành là chỉ số tự dựng
    (gốc 100, theo vốn hoá, "derived":true), đóng góp điểm của leaders là xấp xỉ
    ("approx":true) — nói rõ khi trích dẫn.
 5. Không có dữ liệu thì nói là không có. KHÔNG suy từ kiến thức nền: giá và số vĩ mô
    trong đầu bạn đã cũ.
+6. ENVELOPE (mọi response 200 của GET /v1/*): luôn có 4 khoá ở cấp cao nhất —
+   "source", "asof", "currency", "unit". "asof" là mốc của DỮ LIỆU (ngày giao dịch / kỳ BCTC
+   / ngày nguồn cập nhật), không bao giờ là ngày gọi API. "asof": null kèm "asof_note" =
+   nguồn không cho ngày, MDS không đoán: KHÔNG gắn ngày hôm nay cho số đó. Response gộp
+   nhiều khối: asof là khối CŨ NHẤT. "currency": null = không có tiền tệ đơn nhất (đọc
+   currency của từng mục). Trường giá VN có thêm "price_unit_vnd" = 1 đơn vị giá bằng bao
+   nhiêu đồng: /v1/ohlcv + /v1/indicators = 1000 (NGHÌN đồng, 50.8 = 50.800đ); /v1/market,
+   /v1/sector, /v1/fa/overview = 1 (đồng). ĐỪNG so/trộn hai loại mà không nhân theo đó.
 
 ── GIỚI HẠN ────────────────────────────────────────────────────────────────────
 · /v1/world/quotes tối đa 20 mã/lần.
@@ -203,11 +213,47 @@ print(ta["asof"], ta["close"], ta["rsi14"])
 
 ---
 
+## B2. FA từ VNDirect (`_source:"vndirect"`)
+
+Dùng khi TCBS ngưng (hoặc `?source=vndirect`). Không cần khoá. BCTC dài: năm mặc định 12 năm
+gần nhất, quý 5 năm (đổi bằng `from_year`). Đơn vị đồng (VND). Kỳ **quý là số riêng quý**
+(không lũy kế) cho KQKD và LCTT; CĐKT là số cuối kỳ. Kiểm chứng: 4 quý FPT 2026 khớp vnstock
+(VCI) tuyệt đối ở doanh thu thuần và LNST cổ đông mẹ.
+
+```
+GET /v1/fa/income/FPT?period=year        # tương tự balance | cashflow
+{ "_source":"vndirect", "_fallback_from":"tcbs:ExceptionGroup",
+  "symbol":"FPT", "kind":"income", "period":"year", "currency":"VND", "unit":"VND",
+  "asof":"2025-12-31", "basis":"standalone", "company_form":"NON_FINANCE", "model_type":2,
+  "key_codes":{"net_income_parent":23000, "revenue":21001, ...},
+  "items":{"23000":{"vi":"Lợi nhuận sau thuế của Công ty mẹ","en":"...","level":1,"order":...}},
+  "periods":[ {"period":"2025","fiscal_date":"2025-12-31",
+               "key_figures":{"net_income_parent":9376127629501.0,"revenue":70112825100710.0,...},
+               "values":{"21001":70112825100710.0, "23000":9376127629501.0, ...}}, ... ],   # mới nhất trước
+  "meta":{"missing_fields":{}, "from_year":2013, "count":12} }
+```
+
+* `key_figures` = khoá chuẩn: **`net_income_parent`** (LNST cổ đông mẹ, tách riêng khỏi `net_income`
+  hợp nhất), `pretax_profit`, `total_assets`, `total_equity`, `minority_interest`, `cfo/cfi/cff`.
+  Doanh nghiệp phi tài chính có thêm `revenue, gross_profit, operating_profit, eps_basic,
+  interest_expense, total_liabilities, cash, inventories, short_term_debt, long_term_debt, capex`.
+  Ngân hàng / chứng khoán / bảo hiểm chỉ có khoá chung (không có `revenue`…): giá trị lấy ở `values`
+  theo `itemCode`, tên ở `items`. `company_form`: NON_FINANCE | BANK | SECURITIES | INSURANCE.
+* Khoá không có ở kỳ nào thì `null` (KHÔNG phải 0) và được liệt kê trong `meta.missing_fields`.
+* `GET /v1/fa/ratios/{mã}`: `valuation` (P/E, P/B, P/S, BVPS, dividend_yield của phiên gần nhất,
+  `asof` riêng) + `periods[]` chỉ tiêu **tự tính từ BCTC** (ROE, ROA, gross/net margin, D/E; tỷ lệ 0-1).
+  ROE/ROA dùng số cuối kỳ (quý dùng LNST 4 quý gần nhất); công thức ở `meta.formulas`. Chưa chuẩn hoá
+  EPS/BVPS theo điều chỉnh giá — đừng chia giá adjusted cho EPS ở đây (P1-A sẽ xử lý).
+* Lỗi: 503 khi `?source=vnstock` mà chưa đăng nhập khoá Cộng đồng; 502 khi VNDirect lỗi mạng.
+
+---
+
 ## C. Người vận hành cần biết
 
 | Mục | Ghi chú |
 |---|---|
-| `/v1/fa/*` | Ưu tiên TCBS (`mds-tcbs-login`) nhưng từ 2026-10-28 Cloudflare của TCBS chặn client không phải trình duyệt -> hiện chạy bằng vnstock (`_source:"vnstock"`) |
+| `/v1/fa/*` | Thứ tự: TCBS (`mds-tcbs-login`) -> **VNDirect finfo** (BCTC + ratio, không cần khoá) -> vnstock. Từ 2026-10-28 TCBS bị Cloudflare chặn nên hiện chạy VNDirect (`_source:"vndirect"`); overview chạy vnstock (không có ở VNDirect). Ép nguồn: `?source=tcbs\|vndirect\|vnstock` |
+| vnstock | Venv `.venv312` đã nâng lên **vnstock 5.2.2** (gen4 hết hạn 10/11/2026). Cấp Khách chỉ có giá + overview; BCTC/ratio của vnstock cần Own chạy `vnstock register` (khoá Cộng đồng). `vnstock status` xem hạn dùng; đổi/cập nhật: `pip install --extra-index-url https://vnstocks.com/api/packages "vnstock==<bản mới>"` |
 | `/v1/market/*`, `/v1/sector/*` | Không cần đăng nhập. `MDS_MARKET_SOURCE=derived` (mặc định: tự tính từ VNDirect + SSI, cache đĩa ở `MDS_MARKET_CACHE_DIR`) / `tcbs` / `auto` (tcbs lỗi -> derived) |
 | `/v1/world/sec/*` | Cần `MDS_SEC_USER_AGENT` kèm email thật, nếu không SEC trả 403 |
 | `/v1/policy/us/fred/*` | Cần `MDS_FRED_API_KEY` (miễn phí) |
