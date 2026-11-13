@@ -108,13 +108,18 @@ hiện tại, cũng đừng trình bày số thực hiện như thể là dự b
    nhiều khối: asof là khối CŨ NHẤT. "currency": null = không có tiền tệ đơn nhất (đọc
    currency của từng mục). Trường giá VN có thêm "price_unit_vnd" = 1 đơn vị giá bằng bao
    nhiêu đồng: /v1/ohlcv + /v1/indicators = 1000 (NGHÌN đồng, 50.8 = 50.800đ); /v1/market,
-   /v1/sector, /v1/fa/overview = 1 (đồng). ĐỪNG so/trộn hai loại mà không nhân theo đó.
+   /v1/sector, /v1/fa/overview = 1 (đồng). NHƯNG /v1/indicators?source=tcbs = 1 (đồng) —
+   đọc "price_unit_vnd", đừng suy từ tên endpoint. ĐỪNG so/trộn hai loại mà không nhân theo đó.
+   Tương tự có "money_unit_vnd" cho khoản mục TIỀN: nhóm lấy từ TCBS (BCTC/ratio ?source=tcbs,
+   /v1/sector/*/fa/*, /v1/fa/projection, asset-structure, cashflow-analyze) là 1000000000
+   (TỶ VND), còn VNDirect trả đồng và tự khai trong "unit". Sai chỗ này là lệch 1 tỷ lần.
 
 ── GIỚI HẠN ────────────────────────────────────────────────────────────────────
 · /v1/world/quotes tối đa 20 mã/lần.
 · Nến 1 phút ~5 ngày gần nhất; 5m/15m/30m ~1 tháng; 60m ~2 năm. Xin dài hơn thì
   gateway tự cắt về mức hợp lệ — đừng kết luận là "không có dữ liệu".
-· Cache: giá/thị trường 60 giây, FA 6 giờ, vĩ mô 6 giờ. Gọi lại ngay không ra số mới.
+· Cache: giá/thị trường 60 giây, FA 6 giờ, vĩ mô 6 giờ; tin/sự kiện/khuyến nghị 5 phút,
+  dòng tiền + RS + biên độ giá 30 phút. Gọi lại ngay không ra số mới.
 · Gateway chỉ cấp DỮ LIỆU, không có endpoint nào trả khuyến nghị mua/bán.
 ```
 
@@ -246,7 +251,7 @@ GET /v1/fa/income/FPT?period=year        # tương tự balance | cashflow
 
 ---
 
-## B3. Hợp đồng FA mở rộng (schema=v2, ngành, screen, cổ tức, batch, vĩ mô VN)
+## B3. Hợp đồng FA mở rộng (schema=v2, ngành, screen, cổ tức, batch, vĩ mô VN, chuyên ngành & TCBS mở rộng)
 
 **Bộ khoá `key_figures` giờ GIỐNG NHAU cho mọi loại hình** (NON_FINANCE | BANK | SECURITIES | INSURANCE):
 `net_income_parent, net_income, pretax_profit, eps_basic, minority_interest, revenue, gross_profit,
@@ -262,9 +267,11 @@ này cho kỳ nào"). `key_codes.<khoá>` = itemCode VNDirect, hoặc `null` n�
 `_source` chỉ là nhãn. Có `"schema":"v2"`. v2 chỉ phục vụ từ nguồn đã có adapter kiểm chứng:
 BCTC/ratio = VNDirect, overview = vnstock; **không bao giờ fallback ngầm sang nguồn khác shape** — nguồn lỗi
 thì lỗi rõ (502/404), `?source=tcbs|vnstock` trên BCTC khi v2 -> 400. Mặc định (không cờ) = v1, không đổi.
-`overview?schema=v2` -> `{name, short_name, current_price, market_cap, outstanding_shares, exchange, icb_l1..l3, meta.missing_fields}`
-(exchange/ICB là `null` kèm lý do; lấy ở `/v1/reference/{mã}/industry`). Giá/vốn hoá bằng đồng, `asof:null`
-(vnstock không cung cấp ngày: đừng gắn ngày hôm nay).
+`overview?schema=v2` -> `{name, short_name, current_price, market_cap, outstanding_shares, exchange,
+icb_l1..l4, industry, company_type, meta.missing_fields}`. Từ **2026-11-13 nguồn v2 của overview là TCBS**
+(vnstock 5 đã bị tắt): `exchange`/`icb_l2`/`icb_l4` có số, `name`/`icb_l1`/`icb_l3` là `null` kèm lý do
+(tên đầy đủ và ICB L1/L3 lấy ở `/v1/reference/{mã}/industry`). Giá/vốn hoá bằng **đồng**, `asof` = ngày của
+giá (3 lời gọi TCBS khác thời điểm nên giá, vốn hoá, hồ sơ không cùng một mốc). `?source=vnstock` -> 400.
 
 **P1-B `GET /v1/reference/{mã}/industry?peers_level=2`** -> `{icb:{l1..l4:{code,name}}, exchange, listed_date,
 peers:{level,code,name,count,symbols[]}}`. Peers chỉ gồm **cổ phiếu đang niêm yết** (ngân hàng ICB 8300 = 27 mã).
@@ -282,6 +289,55 @@ payment_date, record_date:null, cash_dps, stock_ratio, dps_basis, fiscal_year, i
 tách/thưởng. `stock_ratio` = cổ phiếu mới trên 1 cổ phiếu sở hữu (100:15 -> 0.15). `record_date` luôn `null`
 (nguồn không cấp, `meta.missing_fields`). Sự kiện không đọc được năm không vào `annual`
 (`meta.unassigned_events`). Mức không đọc được -> `cash_dps:null` + `unavailable_reason`.
+
+**P1-D `GET /v1/fa/specialized/{mã}?period=year|quarter[&from_year=]`** (TCBS) — chỉ tiêu **chuyên ngành**:
+`{company_form, metrics[], periods[{period, fiscal_date, nim, npl, provision_coverage, cir, ldr,
+credit_growth, write_off_ratio, non_interest_income_ratio, pre_provision_on_toi, post_tax_on_toi,
+loan_to_assets, loan_to_earning_assets, deposit_to_earning_assets, bad_debt_to_assets,
+liquidity_to_liabilities, equity_to_assets, equity_to_loans, cost_of_financing}], meta}`.
+**Chỉ NGÂN HÀNG có số** (đã kiểm: VCB 20 kỳ năm / 69 kỳ quý); `SECURITIES`/`INSURANCE`/`NON_FINANCE` trả
+`periods: []` + `meta.unavailable_reason` (TCBS không cấp — chỉ tiêu chung xem `/v1/fa/ratios`). **CAR và CASA
+luôn `null`** + lý do (`meta.missing_fields`), cùng `equity_to_assets`/`equity_to_loans`/`cost_of_financing`
+mà TCBS không trả. Tỷ lệ dạng 0-1; `provision_coverage` là **lần** (2,583 = 258%).
+Chuẩn so sánh toàn ngành: **`GET /v1/sector/{mãICB2}/fa/{income|balance|cashflow|ratios}?period=&from_year=`**
+-> `periods[]` **GỘP toàn ngành do TCBS tính** (không phải trung bình MDS tự tính), 8300 dùng bộ ngân hàng.
+Tên field giữ theo TCBS (chưa chuẩn hoá), khoản mục tiền là **tỷ VND** (`money_unit_vnd: 1000000000`).
+
+**P2-2/P2-3 `GET /v1/fa/governance/{mã}`** -> `{exchange, company_form, established_year, employees,
+shareholders_count, foreign_percent, website, issued_shares, charter_capital, officers[{name, position,
+own_percent}], major_shareholders[{name, own_percent}], subsidiaries[{name, own_percent}],
+audit_firms[{year, name}], meta}`. `own_percent` dạng 0-1. **`charter_capital` luôn `null`** + lý do (TCBS không
+cấp; có thể suy từ `issued_shares` × mệnh giá nhưng MDS không tự suy). Cổ đông tên `"Khác"` là phần gộp của
+nguồn, không phải pháp nhân. Khối nào lỗi -> `null` + lý do, các khối khác vẫn trả. `asof: null` (nguồn không
+cấp ngày). **`GET /v1/fa/insider-dealing/{mã}?size=`** -> `deals[{announce_date, quantity, price, ratio,
+dealing_action_code, dealing_method_code}]`; **không có bảng giải mã mua/bán** -> dùng dấu của `ratio`.
+
+**P2-4/P2-8 `GET /v1/fa/events/{mã}?size=`** -> `events[{id, event_code, name, notify_date, exercise_date,
+record_date, ex_rights_date, price_at_event, price_change_ratio}]`; `record_date`/`ex_rights_date` = `null`
+nghĩa là nguồn đánh `1753-01-01` = không áp dụng. **`GET /v1/news/{mã}?size=`** -> `news[{id, title, source,
+publish_date, published_at, price_at_news, rsi, rs}]`. Nội dung đầy đủ: **`/v1/fa/events/detail/{id}`** và
+**`/v1/news/detail/{id}`** -> `content_html` là **HTML thô của nguồn**, làm sạch trước khi hiển thị.
+
+**P2-5 `GET /v1/market/flow/{mã}?days=30`** -> `days[{date, foreign_buy_vol, foreign_sell_vol,
+net_foreign_vol, acc_net_foreign_vol, total_vol, rs_rank}]`. **`foreign_sell_vol` ÂM theo nguồn** nên
+`net = buy + sell`; chỉ có **khối lượng**, không có giá trị. Tự doanh và thoả thuận theo mã: `null` + lý do.
+Theo nhóm nhà đầu tư (chỉ theo sàn HOẶC ngành, không theo mã): **`GET /v1/market/investor-classify?exchange=HOSE
+&industry=ALL&days=30`** -> `days[{date, timestamp, individual{buy,sell,buy_pct,sell_pct}, institution{...},
+foreign_proprietary{...}}]`. `foreign_proprietary` là **ngoại + tự doanh gộp**, không phải khối ngoại thuần;
+`timestamp` giữ nguyên chuỗi nguồn vì **điểm mới nhất có thể là trong phiên**. Đặt cả `exchange` và `industry`
+cụ thể -> 400.
+
+**Khác (TCBS):** `/v1/fa/projection/{mã}` (**số DỰ PHÓNG**, `is_forecast:true`, `asof:null` — phải trích dẫn là
+dự phóng), `/v1/fa/recommendations/{mã}` (khuyến nghị CTCK: **ý kiến của nguồn**, `target_price` có thể `null`),
+`/v1/fa/peers/{mã}` (`same_industry` + `also_viewed` = hành vi xem cùng, **không phải khuyến nghị**;
+`market_cap` tỷ VND), `/v1/fa/price-range/{mã}` (đỉnh/đáy 12 tháng, **đồng**), `/v1/rs-rating/{mã}?days=`
+(RS 0-100 của TCBS), `/v1/gauge/{mã}?period=D` (tín hiệu tổng hợp **của TCBS**), `/v1/fa/company/{mã}` (mô tả
+HTML thô), `/v1/fa/asset-structure/{mã}`, `/v1/fa/cashflow-analyze/{mã}` (tỷ VND; `topAsset` dùng **mã nội bộ
+TCBS**), `/v1/fa/dividends/{mã}?source=tcbs` (nguồn thứ 2 để đối chiếu, chỉ **% trên mệnh giá**).
+Nhóm này **không có nguồn dự phòng**: TCBS chết -> 503. Mã nguồn không nhận -> **404**; danh sách rỗng ->
+200 + `meta.missing_fields` nói rõ chưa phân biệt được "mã không có" với "chưa có dữ liệu loại này".
+Chưa bọc (3 tool): `getBusinessResults` (chỉ dữ liệu vẽ chart), `getTooltip` (trùng chuẩn ngành),
+`getLongTermCandleChart` (trùng `/v1/ohlcv`).
 
 **P1-E `GET /v1/vn/macro` (danh mục) và `/v1/vn/macro/{indicator}`** (policy_rate, interbank_rate, deposit_rate,
 exchange_rate, omo, cpi, credit, money_supply, gdp, import_export, fdi, state_budget, total_investment...): passthrough

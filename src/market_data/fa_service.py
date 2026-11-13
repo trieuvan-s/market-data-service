@@ -8,11 +8,17 @@ Worker chỉ gọi REST /v1/fa/* — không đụng OAuth.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Any, Optional
 
 from .config import settings
-from .providers.fa.tcbs_mcp import TCBSBridge
+from .providers.fa import tcbs_shape as sh
+from .providers.fa.tcbs_mcp import TCBSBridge, TCBSToolError
+
+_TTL_SLOW = 6 * 3600      # quản trị, chuẩn ngành, dự phóng, mô tả: đổi theo quý/năm
+_TTL_NEWS = 300           # tin, sự kiện, khuyến nghị
+_TTL_DAY = 1800           # dòng tiền, RS rating, biên độ giá: đổi theo phiên
 
 
 class _TTLCache:
@@ -34,23 +40,42 @@ class _TTLCache:
         self._d[key] = (time.time() + (self.ttl if ttl is None else ttl), val)
 
 
-def normalize_overview_v2(raw: dict) -> dict:
-    """vnstock overview (list 1 dòng) -> shape v2 cố định. Trường nguồn không cấp -> null + lý do (không 0)."""
-    rows = raw.get("data")
-    row = (rows[0] if isinstance(rows, list) and rows else rows) or {}
-    row = row if isinstance(row, dict) else {}
-    f = {"name": row.get("organ_name"), "short_name": row.get("organ_short_name"),
-         "current_price": row.get("current_price"), "market_cap": row.get("market_cap"),
-         "outstanding_shares": row.get("outstanding_shares")}
-    why = "nguồn vnstock (cấp Khách) không cấp; ngành xem /v1/reference/{mã}/industry"
-    missing = {k: ("nguồn không trả giá trị cho mã này" if k in f else why)
-               for k in (*f, "exchange", "icb_l1", "icb_l2", "icb_l3")
-               if (f.get(k) is None)}
-    return {"schema": "v2", "_source": "vnstock", "symbol": raw.get("symbol"), "kind": "overview",
+def _iso_day(s: Any) -> Optional[str]:
+    """Ngày TCBS (dd/mm/yyyy hoặc ISO, có thể kèm giờ) -> yyyy-mm-dd; không nhận ra -> None (không đoán)."""
+    if not isinstance(s, str):
+        return None
+    m = re.match(r"^(\d{2})/(\d{2})/(\d{4})", s)
+    if m:
+        return f"{m.group(3)}-{m.group(2)}-{m.group(1)}"
+    m = re.match(r"^\d{4}-\d{2}-\d{2}", s)
+    return m.group(0) if m else None
+
+
+def _num(v: Any, mul: float = 1.0) -> Optional[float]:
+    return v * mul if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def normalize_overview_v2(symbol: str, ov: Any, ratio: Any, tech: Any) -> dict:
+    """TCBS overview + stockratio + technical -> shape v2 cố định (vnstock 5 đã bị tắt 11/11/2026).
+    Trường nguồn không cấp -> null + lý do (không 0). Ba lời gọi TCBS khác thời điểm: asof = ngày của giá."""
+    ov = ov if isinstance(ov, dict) else {}
+    ratio = ratio if isinstance(ratio, dict) else {}
+    tech = tech if isinstance(tech, dict) else {}
+    f = {"name": None, "short_name": ov.get("shortName"), "current_price": _num(tech.get("close")),
+         "market_cap": _num(ratio.get("capitalize"), 1e9), "outstanding_shares": _num(ov.get("outstandingShare"), 1e6),
+         "exchange": ov.get("exchange"), "icb_l1": None, "icb_l2": ov.get("industryIdLevel2"),
+         "icb_l3": None, "icb_l4": ov.get("industryIdLevel4"), "industry": ov.get("industry"),
+         "company_type": ov.get("companyType")}
+    why = {"name": "TCBS chỉ cấp tên ngắn (short_name)",
+           "icb_l1": "TCBS không cấp; xem /v1/reference/{mã}/industry",
+           "icb_l3": "TCBS không cấp; xem /v1/reference/{mã}/industry",
+           "current_price": "TCBS technical không có giá cho mã này",
+           "market_cap": "TCBS stockratio không có vốn hoá cho mã này"}
+    missing = {k: why.get(k, "nguồn không trả giá trị cho mã này") for k, v in f.items() if v is None}
+    return {"schema": "v2", "_source": "tcbs", "symbol": symbol, "kind": "overview",
             "currency": "VND", "unit": "VND (đồng; giá, vốn hoá), số cổ phiếu = cổ phiếu",
-            **f, "exchange": None, "icb_l1": None, "icb_l2": None, "icb_l3": None,
-            "meta": {"missing_fields": missing},
-            **({"_fallback_from": raw["_fallback_from"]} if raw.get("_fallback_from") else {})}
+            "price_unit_vnd": 1,          # giá/vốn hoá bằng ĐỒNG, khác thang nghìn của /v1/ohlcv
+            "asof": tech.get("asof"), **f, "meta": {"missing_fields": missing}}
 
 
 class FAService:
@@ -121,12 +146,20 @@ class FAService:
                                 from_year: Optional[int] = None):
         """Chạy TCBS; nếu lỗi và bật auto-fallback -> VNDirect -> vnstock (nhãn _source, _fallback_from)."""
         try:
-            return await tcbs_coro
+            res = await tcbs_coro
+            # TCBS trả thẳng payload của họ: gắn nhãn nguồn (khác với _fallback_from = đang chạy dự phòng).
+            return {"_source": "tcbs", **res} if isinstance(res, dict) and "_source" not in res else res
         except Exception as e:  # noqa: BLE001
             if not settings.fa_auto_fallback:
                 raise
-            return await self._fallbacks(symbol.upper(), kind, period, from_year,
-                                         f"tcbs:{type(e).__name__}")
+            try:
+                return await self._fallbacks(symbol.upper(), kind, period, from_year,
+                                             f"tcbs:{type(e).__name__}")
+            except Exception:
+                # TCBS nói rõ "không có mã này" (400) thì giữ lỗi gốc: rõ nghĩa hơn lỗi của nguồn dự phòng
+                if isinstance(e, TCBSToolError):
+                    raise e from None
+                raise
 
     async def technical(self, symbol: str) -> Any:
         """TA precomputed từ TCBS (source=tcbs cho /v1/indicators)."""
@@ -137,7 +170,7 @@ class FAService:
             raise RuntimeError("TCBS technical không có dữ liệu cho mã này. "
                                "Dùng /v1/indicators mặc định (tự tính, đủ ADX/Stochastic).")
         last = rows[-1]
-        return {"symbol": symbol, "source": "tcbs", "asof": last.get("dateReport"),
+        return {"symbol": symbol, "source": "tcbs", "asof": _iso_day(last.get("dateReport")),
                 "close": last.get("closePrice"), "sma5": last.get("sma5"), "sma20": last.get("sma20"),
                 "bb_upper": last.get("upper"), "bb_lower": last.get("lower"),
                 "macd": last.get("macd"), "macd_signal": last.get("macdema"),
@@ -161,9 +194,9 @@ class FAService:
             symbol, vns_kind, period, from_year)
 
     # ----- schema=v2: shape BẤT BIẾN, `_source` chỉ là nhãn (P0-B) -----
-    # Chỉ phục vụ từ nguồn đã có adapter kiểm chứng: BCTC/ratio = VNDirect, overview = vnstock.
+    # Chỉ phục vụ từ nguồn đã có adapter kiểm chứng: BCTC/ratio = VNDirect, overview = TCBS (vnstock 5 đã tắt).
     # KHÔNG fallback ngầm sang nguồn có shape khác: lỗi nguồn -> lỗi rõ ràng (502/503), không đổi hình dạng.
-    _V2_SOURCES = {"overview": ("vnstock",), "ratio": ("vndirect",), "income": ("vndirect",),
+    _V2_SOURCES = {"overview": ("tcbs",), "ratio": ("vndirect",), "income": ("vndirect",),
                    "balance": ("vndirect",), "cashflow": ("vndirect",)}
 
     async def _v2(self, symbol: str, kind: str, period: str, from_year: Optional[int], source: str) -> Any:
@@ -174,7 +207,13 @@ class FAService:
                            "(chưa có adapter đưa nguồn đó về cùng shape). Bỏ ?source= hoặc dùng schema=v1.")
         symbol = symbol.upper()
         if kind == "overview":
-            return normalize_overview_v2(await asyncio.to_thread(self._vnstock, symbol, "overview", "year"))
+            ov, ratio, tech = await asyncio.gather(
+                self._tool("tcinvest-getTickerOverview", {"ticker": symbol}, f"ov:{symbol}"),
+                self._tool("tcinvest-getStockRatio", {"ticker": symbol}, f"sr:{symbol}"),
+                self.technical(symbol), return_exceptions=True)
+            if isinstance(ov, BaseException):      # không có overview thì không còn gì để chuẩn hoá
+                raise ov
+            return normalize_overview_v2(symbol, ov, ratio, tech)   # ratio/tech lỗi -> null + lý do
         res = await asyncio.to_thread(self._vndirect, symbol, kind, period, from_year)
         return {"schema": "v2", **res}
 
@@ -310,11 +349,188 @@ class FAService:
             return await asyncio.to_thread(self._vndirect, symbol, "cashflow", period, from_year)
         return await self._statement("CashFlow", symbol, period, from_year)
 
+    # ----- P1-D + P2 mở rộng (2026-11-13): các tool TCBS trước đây chưa có endpoint -----
+    async def _ov(self, symbol: str) -> Any:
+        return await self._tool("tcinvest-getTickerOverview", {"ticker": symbol}, f"ov:{symbol}")
+
+    @staticmethod
+    def _period(period: str) -> int:
+        from .market_service import BadScope
+        if period not in ("year", "quarter"):
+            raise BadScope("period phải là year hoặc quarter")
+        return 1 if period == "year" else 0
+
+    async def specialized(self, symbol: str, period: str = "year",
+                          from_year: Optional[int] = None) -> Any:
+        """Chỉ tiêu chuyên ngành (NH: NIM/NPL/CIR/LDR...). Loại hình khác -> rỗng + lý do."""
+        symbol, yearly = symbol.upper(), self._period(period)
+        ov = await self._ov(symbol)
+        ctype = ov.get("companyType") if isinstance(ov, dict) else None
+        body = None
+        if sh.company_form(ctype) == "BANK":
+            args: dict = {"ticker": symbol, "yearly": yearly}
+            if from_year:
+                args["fromYear"] = from_year
+            body = await self._tool("tcinvest-getFinancialRatioForBank", args,
+                                    f"spec:{symbol}:{yearly}:{from_year}")
+        return sh.specialized(symbol, ctype, period, body)
+
+    async def governance(self, symbol: str) -> Any:
+        """Ban lãnh đạo, cổ đông lớn, công ty con, đơn vị kiểm toán (4 tool TCBS gọi song song)."""
+        symbol = symbol.upper()
+        ov, off, hold, subs, aud = await asyncio.gather(
+            self._ov(symbol),
+            self._tool("tcinvest-getKeyOfficers", {"ticker": symbol, "size": 100}, f"off:{symbol}", _TTL_SLOW),
+            self._tool("tcinvest-getLargeShareHolders", {"ticker": symbol, "size": 100}, f"hold:{symbol}", _TTL_SLOW),
+            self._tool("tcinvest-getSubCompany", {"ticker": symbol, "size": 100}, f"sub:{symbol}", _TTL_SLOW),
+            self._tool("tcinvest-getListAuditFirm", {"ticker": symbol, "size": 100}, f"aud:{symbol}", _TTL_SLOW),
+            return_exceptions=True)
+        if isinstance(ov, BaseException):      # không có overview thì không biết cả loại hình lẫn sàn
+            raise ov
+        return sh.governance(symbol, ov, off, hold, subs, aud)
+
+    async def insider_dealing(self, symbol: str, size: int = 50) -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getInsiderDealing", {"ticker": symbol, "size": size},
+                                f"ins:{symbol}:{size}", _TTL_SLOW)
+        return sh.insider_dealing(symbol, body)
+
+    async def events(self, symbol: str, size: int = 30) -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getTickerEventNews", {"ticker": symbol, "size": size},
+                                f"ev:{symbol}:{size}", _TTL_NEWS)
+        return sh.events(symbol, body)
+
+    async def news(self, symbol: str, size: int = 30) -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getTickerActivityNews", {"ticker": symbol, "size": size},
+                                f"nw:{symbol}:{size}", _TTL_NEWS)
+        return sh.news(symbol, body)
+
+    async def detail(self, kind: str, item_id: int) -> Any:
+        tool = {"event": "tcinvest-getEventNewsDetail", "news": "tcinvest-getActivityNewsDetail"}[kind]
+        body = await self._tool(tool, {"id": item_id}, f"dt:{kind}:{item_id}", _TTL_SLOW)
+        return sh.detail(body, kind)
+
+    async def flow_symbol(self, symbol: str, days: int = 30) -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getVolumeAndForeign", {"ticker": symbol}, f"vf:{symbol}", _TTL_DAY)
+        return sh.flow_symbol(symbol, body, days)
+
+    async def investor_classify(self, exchange: str = "HOSE", industry: str = "ALL", days: int = 30) -> Any:
+        from .market_service import BadScope
+        exchange, industry = exchange.upper(), industry.upper()
+        if exchange != "ALL" and industry != "ALL":
+            raise BadScope("TCBS chỉ cho một trong hai: exchange cụ thể (industry=ALL) hoặc industry cụ thể "
+                           "(exchange=ALL)")
+        body = await self._tool("tcinvest-getInvestorClassify", {"exchange": exchange, "industry": industry},
+                                f"ic:{exchange}:{industry}", _TTL_DAY)
+        return sh.investor_classify(body, {"exchange": exchange, "industry": industry}, days)
+
+    async def industry_fa(self, code: str, kind: str, period: str = "year",
+                          from_year: Optional[int] = None) -> Any:
+        """BCTC/ratio GỘP toàn ngành theo mã ICB L2 (TCBS tự gộp)."""
+        from .market_service import BadScope
+        yearly = self._period(period)
+        if kind not in sh._IND_KINDS:
+            raise BadScope(f"kind phải là một trong {sorted(sh._IND_KINDS)}")
+        if not re.fullmatch(r"\d{4}", code or ""):
+            raise BadScope("code phải là mã ICB cấp 2 gồm 4 chữ số (xem /v1/sector/list)")
+        form = "BANK" if code == "8300" else "NON_FINANCE"
+        tool = f"tcinvest-get{sh._IND_KINDS[kind]}Industry{'ForBank' if form == 'BANK' else 'ForNonBank'}"
+        args: dict = {"icbCodeL2": code, "yearly": yearly}
+        if from_year:
+            args["fromYear"] = from_year
+        body = await self._tool(tool, args, f"indfa:{code}:{kind}:{yearly}:{from_year}", _TTL_SLOW)
+        return sh.industry_fa(code, kind, form, period, body)
+
+    async def projection(self, symbol: str) -> Any:
+        symbol = symbol.upper()
+        ratio, fin = await asyncio.gather(
+            self._tool("tcinvest-getProjectionRatio", {"ticker": symbol}, f"pr:{symbol}", _TTL_SLOW),
+            self._tool("tcinvest-getFinancialdata", {"ticker": symbol}, f"pf:{symbol}", _TTL_SLOW),
+            return_exceptions=True)
+        if isinstance(ratio, BaseException) and isinstance(fin, BaseException):
+            raise ratio
+        return sh.projection(symbol, None if isinstance(ratio, BaseException) else ratio,
+                             None if isinstance(fin, BaseException) else fin)
+
+    async def recommendations(self, symbol: str, size: int = 20, time_range: str = "A") -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getHistoryRecommendation",
+                                {"fType": "tickers", "fData": symbol, "fTime": time_range, "size": size},
+                                f"rec:{symbol}:{size}:{time_range}", _TTL_NEWS)
+        return sh.recommendations(symbol, body)
+
+    async def peers(self, symbol: str) -> Any:
+        symbol = symbol.upper()
+        same, rec = await asyncio.gather(
+            self._tool("tcinvest-getStockSameIndustry", {"ticker": symbol}, f"si:{symbol}", _TTL_SLOW),
+            self._tool("tcinvest-getStockRecommend", {"ticker": symbol}, f"sr2:{symbol}", _TTL_SLOW),
+            return_exceptions=True)
+        if isinstance(same, BaseException) and isinstance(rec, BaseException):
+            raise same
+        return sh.peers(symbol, same, rec)
+
+    async def rs_rating(self, symbol: str, days: int = 60) -> Any:
+        symbol = symbol.upper()
+        to = int(time.time())
+        body = await self._tool("tcinvest-getRsRating", {"ticker": symbol, "countBack": days, "to": to},
+                                f"rs:{symbol}:{days}:{to // 3600}", _TTL_DAY)
+        return sh.rs_rating(symbol, body)
+
+    async def price_range(self, symbol: str) -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getPriceVolatility", {"ticker": symbol}, f"pv:{symbol}", _TTL_DAY)
+        return sh.price_range(symbol, body)
+
+    async def gauge(self, symbol: str, period: str = "D") -> Any:
+        from .market_service import BadScope
+        if period not in ("1m", "5m", "15m", "30m", "1h", "D", "W"):
+            raise BadScope("period phải là 1m|5m|15m|30m|1h|D|W")
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getGaugeChart", {"ticker": symbol, "period": period},
+                                f"gz:{symbol}:{period}", _TTL_DAY)
+        return sh.tagged(symbol, body, currency=None, unit="tín hiệu Buy/Sell/Neutral; signal là số đếm "
+                         "(sell âm); giá trị chỉ báo theo định nghĩa từng chỉ báo",
+                         note="tín hiệu TỔNG HỢP của TCBS từ 12 chỉ báo + 12 đường MA, không phải MDS tự tính; "
+                              "khung dưới 1 ngày phụ thuộc dữ liệu trong phiên của nguồn")
+
+    async def company(self, symbol: str) -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getCompanyOverview", {"ticker": symbol}, f"co:{symbol}", _TTL_SLOW)
+        return sh.tagged(symbol, body, currency=None, unit=None,
+                         note="mô tả doanh nghiệp dạng HTML thô do TCBS biên tập (lịch sử, triển vọng, rủi ro, "
+                              "chiến lược) — làm sạch HTML trước khi hiển thị; không có ngày cập nhật")
+
+    async def asset_structure(self, symbol: str, period: str = "year") -> Any:
+        symbol, yearly = symbol.upper(), self._period(period)
+        body = await self._tool("tcinvest-getAssetProPortion", {"ticker": symbol, "yearly": yearly},
+                                f"ap:{symbol}:{yearly}", _TTL_SLOW)
+        return sh.tagged(symbol, body, currency="VND", unit=sh.MONEY_UNIT,
+                         note="cơ cấu tài sản/nguồn vốn theo kỳ (quarter 5 = cả năm). topAsset/topEquity dùng "
+                              "MÃ NỘI BỘ của TCBS (BSA..., BSB...), không phải tên khoản mục")
+
+    async def cashflow_analyze(self, symbol: str, period: str = "year") -> Any:
+        symbol, yearly = symbol.upper(), self._period(period)
+        body = await self._tool("tcinvest-getCashFlowAnalyze", {"ticker": symbol, "yearly": yearly},
+                                f"ca:{symbol}:{yearly}", _TTL_SLOW)
+        return sh.tagged(symbol, body, currency="VND", unit=sh.MONEY_UNIT,
+                         note="phân tích dòng tiền của TCBS (vốn lưu động, nợ, capex, cổ tức, EBITDA) — "
+                              "bổ sung cho /v1/fa/cashflow, tên field theo TCBS")
+
+    async def dividends_tcbs(self, symbol: str, size: int = 50) -> Any:
+        symbol = symbol.upper()
+        body = await self._tool("tcinvest-getDividendPaymentHistories", {"ticker": symbol, "size": size},
+                                f"dvt:{symbol}:{size}", _TTL_SLOW)
+        return sh.dividends_tcbs(symbol, body)
+
     async def rating(self, symbol: str, ftype: str = "TICKER") -> Any:
         symbol = symbol.upper()
-        return await self._tool("tcinvest-getGeneralRating",
-                                {"ticker": symbol, "fType": ftype},
-                                f"rating:{symbol}:{ftype}")
+        res = await self._tool("tcinvest-getGeneralRating",
+                               {"ticker": symbol, "fType": ftype},
+                               f"rating:{symbol}:{ftype}")
+        return {"_source": "tcbs", **res} if isinstance(res, dict) else res
 
 
 _svc: Optional[FAService] = None

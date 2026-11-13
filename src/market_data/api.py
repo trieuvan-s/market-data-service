@@ -21,7 +21,7 @@ from .models import OHLCVResponse
 from .fa_service import get_fa_service
 from .health_service import get_health_service
 from .market_service import BadScope, get_market_service
-from .providers.fa.tcbs_mcp import NotAuthenticated
+from .providers.fa.tcbs_mcp import NotAuthenticated, TCBSToolError
 from .realtime import RealtimeNotConfigured, get_realtime_provider
 from .router import DataRouter
 from .service import get_service
@@ -38,6 +38,13 @@ async def _fa(coro):
                             detail=f"{e} (chạy mds-tcbs-login rồi khởi động lại)")
     except BadScope as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except TCBSToolError as e:
+        # TCBS dùng 400 cho mã/tham số nó không nhận -> công ước MDS: 404 = không có dữ liệu (đừng retry).
+        if e.status == 400:
+            raise HTTPException(status_code=404, detail=(
+                "TCBS không có dữ liệu cho yêu cầu này (thường là mã không tồn tại/không niêm yết ở "
+                f"nguồn, hoặc tham số nguồn không nhận): {e}"))
+        raise HTTPException(status_code=502, detail=f"nguồn TCBS trả lỗi: {e}")
     except HTTPException:
         raise
     except ExceptionGroup as e:
@@ -228,9 +235,19 @@ async def reference_industry(symbol: str, peers_level: int = Query(2, ge=1, le=4
 
 
 @app.get("/v1/fa/dividends/{symbol}")
-async def fa_dividends(symbol: str, years: int = Query(10, ge=1, le=30)):
-    """Cổ tức tiền mặt / cổ phiếu / thưởng theo sự kiện + tổng theo năm (VNDirect). DPS gốc, chưa điều chỉnh."""
-    return await _fa(get_fa_service().dividends(symbol, years))
+async def fa_dividends(symbol: str, years: int = Query(10, ge=1, le=30),
+                       source: str = Query("", description="để trống = VNDirect; tcbs = nguồn thứ 2 để đối chiếu"),
+                       size: int = Query(50, ge=1, le=1000)):
+    """Cổ tức tiền mặt / cổ phiếu / thưởng theo sự kiện + tổng theo năm (VNDirect). DPS gốc, chưa điều chỉnh.
+
+    `?source=tcbs` trả lịch sử chi trả của TCBS (chỉ % trên mệnh giá) để đối chiếu — shape KHÁC.
+    """
+    svc = get_fa_service()
+    if source == "tcbs":
+        return await _fa(svc.dividends_tcbs(symbol, size))
+    if source and source != "vndirect":
+        raise HTTPException(status_code=400, detail="source chỉ nhận rỗng | vndirect | tcbs")
+    return await _fa(svc.dividends(symbol, years))
 
 
 @app.get("/v1/vn/macro")
@@ -297,6 +314,105 @@ async def fa_rating(symbol: str, ftype: str = "TICKER"):
     return await _fa(get_fa_service().rating(symbol, ftype))
 
 
+# ---- P1-D + P2 mở rộng (2026-11-13): nguồn TCBS, không có dự phòng -> TCBS lỗi là 503 ----
+@app.get("/v1/fa/specialized/{symbol}")
+async def fa_specialized(symbol: str, period: str = "year", from_year: int = 0):
+    """Chỉ tiêu CHUYÊN NGÀNH theo loại hình. Ngân hàng: NIM, NPL, bao phủ dự phòng, CIR, LDR, tăng trưởng
+    tín dụng... CAR/CASA và chỉ tiêu CK/bảo hiểm: null + lý do (TCBS không cấp)."""
+    return await _fa(get_fa_service().specialized(symbol, period, from_year or None))
+
+
+@app.get("/v1/fa/governance/{symbol}")
+async def fa_governance(symbol: str):
+    """Ban lãnh đạo (kèm % sở hữu), cổ đông lớn, công ty con, đơn vị kiểm toán, số cổ phiếu đã phát hành."""
+    return await _fa(get_fa_service().governance(symbol))
+
+
+@app.get("/v1/fa/insider-dealing/{symbol}")
+async def fa_insider(symbol: str, size: int = Query(50, ge=1, le=1000)):
+    """Giao dịch nội bộ / người liên quan (ngày công bố, khối lượng, giá, thay đổi tỷ lệ sở hữu)."""
+    return await _fa(get_fa_service().insider_dealing(symbol, size))
+
+
+@app.get("/v1/fa/events/detail/{item_id}")
+async def fa_event_detail(item_id: int):
+    """Nội dung đầy đủ của một sự kiện (HTML thô từ nguồn)."""
+    return await _fa(get_fa_service().detail("event", item_id))
+
+
+@app.get("/v1/fa/events/{symbol}")
+async def fa_events(symbol: str, size: int = Query(30, ge=1, le=1000)):
+    """Sự kiện doanh nghiệp: cổ tức, phát hành, niêm yết bổ sung, BCTC... kèm ngày chốt quyền/GDKHQ."""
+    return await _fa(get_fa_service().events(symbol, size))
+
+
+@app.get("/v1/news/detail/{item_id}")
+async def news_detail(item_id: int):
+    """Nội dung đầy đủ của một tin (HTML thô từ nguồn)."""
+    return await _fa(get_fa_service().detail("news", item_id))
+
+
+@app.get("/v1/news/{symbol}")
+async def news_list(symbol: str, size: int = Query(30, ge=1, le=1000)):
+    """Tin công bố thông tin theo mã (TCBS tổng hợp từ HOSE/HNX/UPCOM), kèm giá và RSI lúc công bố."""
+    return await _fa(get_fa_service().news(symbol, size))
+
+
+@app.get("/v1/fa/projection/{symbol}")
+async def fa_projection(symbol: str):
+    """SỐ DỰ PHÓNG của TCBS cho các năm tới (`is_forecast: true`, `asof: null`) — phải trích dẫn là dự phóng."""
+    return await _fa(get_fa_service().projection(symbol))
+
+
+@app.get("/v1/fa/recommendations/{symbol}")
+async def fa_recommendations(symbol: str, size: int = Query(20, ge=1, le=1000),
+                             time_range: str = Query("A", description="1M|3M|6M|1Y|A")):
+    """Khuyến nghị của các CTCK do TCBS tổng hợp (giá mục tiêu, luận điểm). Là ý kiến của NGUỒN."""
+    return await _fa(get_fa_service().recommendations(symbol, size, time_range))
+
+
+@app.get("/v1/fa/peers/{symbol}")
+async def fa_peers(symbol: str):
+    """Mã cùng ngành theo TCBS + mã nhà đầu tư thường xem cùng, kèm vốn hoá, PE, PB, ROE, beta, tương quan."""
+    return await _fa(get_fa_service().peers(symbol))
+
+
+@app.get("/v1/fa/price-range/{symbol}")
+async def fa_price_range(symbol: str):
+    """Đỉnh/đáy 12 tháng và khoảng cách tới giá hiện tại (giá tính bằng ĐỒNG)."""
+    return await _fa(get_fa_service().price_range(symbol))
+
+
+@app.get("/v1/fa/company/{symbol}")
+async def fa_company(symbol: str):
+    """Mô tả doanh nghiệp của TCBS: lịch sử, triển vọng, rủi ro, chiến lược (HTML thô)."""
+    return await _fa(get_fa_service().company(symbol))
+
+
+@app.get("/v1/fa/asset-structure/{symbol}")
+async def fa_asset_structure(symbol: str, period: str = "year"):
+    """Cơ cấu tài sản / nguồn vốn theo kỳ (tỷ VND). topAsset dùng mã nội bộ TCBS, không phải tên khoản mục."""
+    return await _fa(get_fa_service().asset_structure(symbol, period))
+
+
+@app.get("/v1/fa/cashflow-analyze/{symbol}")
+async def fa_cashflow_analyze(symbol: str, period: str = "year"):
+    """Phân tích dòng tiền của TCBS: vốn lưu động, biến động nợ, capex, cổ tức, EBITDA (tỷ VND)."""
+    return await _fa(get_fa_service().cashflow_analyze(symbol, period))
+
+
+@app.get("/v1/rs-rating/{symbol}")
+async def rs_rating(symbol: str, days: int = Query(60, ge=1, le=250)):
+    """RS rating 0-100 của TCBS theo ngày (3D/1M/3M/1Y/tổng) — xếp hạng sức mạnh tương đối với thị trường."""
+    return await _fa(get_fa_service().rs_rating(symbol, days))
+
+
+@app.get("/v1/gauge/{symbol}")
+async def gauge(symbol: str, period: str = Query("D", description="1m|5m|15m|30m|1h|D|W")):
+    """Tín hiệu kỹ thuật tổng hợp của TCBS (12 chỉ báo + 12 đường MA) — tín hiệu của NGUỒN, không phải MDS."""
+    return await _fa(get_fa_service().gauge(symbol, period))
+
+
 # ---- Market & Sector (MDS_MARKET_SOURCE: derived=VNDirect/SSI | tcbs; cache ngắn MDS_MARKET_CACHE_TTL) ----
 def _m():
     return get_market_service()
@@ -335,6 +451,28 @@ async def market_leaders(exchange: str = "VN30"):
 @app.get("/v1/market/heatmap")
 async def market_heatmap(exchange: str = "HOSE", limit: int = Query(0, ge=0), sort: str = "mc"):
     return await _fa(_m().heatmap(exchange, "ALL", limit, sort))
+
+
+@app.get("/v1/market/flow/{symbol}")
+async def market_flow_symbol(symbol: str, days: int = Query(30, ge=1, le=400)):
+    """Mua/bán/ròng của khối ngoại THEO MÃ, theo ngày (khối lượng, TCBS). Tự doanh/thoả thuận: null + lý do."""
+    return await _fa(get_fa_service().flow_symbol(symbol, days))
+
+
+@app.get("/v1/market/investor-classify")
+async def market_investor_classify(exchange: str = "HOSE", industry: str = "ALL",
+                                   days: int = Query(30, ge=1, le=400)):
+    """Giá trị mua/bán theo nhóm nhà đầu tư (cá nhân, tổ chức trong nước, ngoại+tự doanh) theo sàn HOẶC ngành.
+
+    TCBS chỉ nhận một trong hai: exchange cụ thể + industry=ALL, hoặc exchange=ALL + industry là mã ICB L2.
+    """
+    return await _fa(get_fa_service().investor_classify(exchange, industry, days))
+
+
+@app.get("/v1/sector/{code}/fa/{kind}")
+async def sector_fa(code: str, kind: str, period: str = "year", from_year: int = 0):
+    """BCTC/ratio GỘP toàn ngành theo mã ICB L2 (kind: income|balance|cashflow|ratios) — chuẩn so sánh ngành."""
+    return await _fa(get_fa_service().industry_fa(code, kind, period, from_year or None))
 
 
 @app.get("/v1/sector/list")

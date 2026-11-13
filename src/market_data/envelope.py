@@ -7,6 +7,8 @@ Nguyên tắc (đã chốt với consumer stock-research-platform):
 - `currency`/`unit`: tra theo họ endpoint (bảng _RULES). Cái nào không xác định chắc chắn -> null, không bịa.
 - `price_unit_vnd` (chỉ endpoint giá VN): 1 đơn vị giá trong response = bao nhiêu đồng. Chống sai 1000 lần:
   /v1/ohlcv|indicators = nghìn đồng (1000), /v1/market|sector (leaders, heatmap...) = đồng (1).
+- `money_unit_vnd` (endpoint BCTC/dự phóng lấy từ TCBS): 1 đơn vị khoản mục tiền = bao nhiêu đồng.
+  Chống sai 1e9 lần: TCBS trả **tỷ VND** (1e9), VNDirect trả **đồng** (tự khai unit trong payload).
 """
 from __future__ import annotations
 
@@ -56,6 +58,26 @@ def _asof(obj: Any, depth: int = 0) -> Optional[str]:
     return None
 
 
+_FA_ROWS = re.compile(r"^/v1/fa/(ratios|income|balance|cashflow-analyze|cashflow|asset-structure)/")
+_Q_END = ("03-31", "06-30", "09-30", "12-31")
+_PERIOD_NOTE = ("suy từ năm/quý của kỳ báo cáo mới nhất (nguồn không cấp ngày; giả định năm tài chính = "
+                "năm dương lịch, quarter 5/null = cả năm)")
+
+
+def _period_asof(d: dict) -> Optional[str]:
+    """BCTC TCBS: dòng {year, quarter} không có ngày -> mốc cuối kỳ mới nhất (có kèm asof_note nói rõ)."""
+    rows = d.get("result")
+    ends = []
+    for r in rows if isinstance(rows, list) else []:
+        y, q = (r.get("year"), r.get("quarter")) if isinstance(r, dict) else (None, None)
+        if isinstance(y, int) and not isinstance(y, bool):
+            if q in (1, 2, 3, 4):
+                ends.append(f"{y}-{_Q_END[q - 1]}")
+            elif q in (0, 5, None):
+                ends.append(f"{y}-12-31")
+    return max(ends) if ends else None
+
+
 def _children_sources(d: dict) -> Optional[str]:
     """Response ghép nhiều nguồn (vd /world/snapshot): gom `source` của các khối con."""
     seen: List[str] = []
@@ -92,7 +114,25 @@ def _ccy_from_unit(d: dict) -> Optional[str]:
 
 
 # (regex path, điều kiện áp dụng, {currency, unit, price_unit_vnd, source mặc định, catalog})
+_TCBS_FA_UNIT = ("tỷ VND (1 = 1.000.000.000 đ) cho khoản mục tiền; tỷ lệ/tăng trưởng dạng 0-1; "
+                 "eps/bvps = VND/cổ phiếu; pe/pb/lần che phủ = lần")
+_BILLION = 1_000_000_000
+
 _RULES: List[tuple] = [
+    # --- TCBS mở rộng (2026-11-13): dự phóng không có mốc quan sát; nguồn không cấp ngày cập nhật ---
+    (r"^/v1/fa/projection/", None,
+     {"money_unit_vnd": _BILLION, "currency": "VND", "unit": _TCBS_FA_UNIT,
+      "no_asof": "toàn bộ là số DỰ PHÓNG của TCBS cho các năm tới, không phải mốc quan sát — đừng gắn ngày"}),
+    (r"^/v1/fa/(governance|company|peers|price-range)/", None,
+     {"no_asof": "nguồn không cấp ngày cập nhật cho dữ liệu này (cơ cấu sở hữu/mô tả/so sánh)"}),
+    (r"^/v1/fa/(ratios|income|balance|cashflow)/", _ok("tcbs"),
+     {"currency": "VND", "money_unit_vnd": _BILLION, "unit": _TCBS_FA_UNIT}),
+    (r"^/v1/fa/(asset-structure|cashflow-analyze)/|^/v1/sector/[^/]+/fa/(income|balance|cashflow)$", None,
+     {"money_unit_vnd": _BILLION}),
+    # TCBS precomputed: giá/SMA/BB bằng ĐỒNG (FPT close 49550 = 49.550 đ), khác thang nghìn đồng của bản mặc định
+    (r"^/v1/indicators/", _ok("tcbs"),
+     {"currency": "VND", "price_unit_vnd": 1,
+      "unit": "VND (đồng) cho close/SMA/BB — KHÔNG phải nghìn như bản tự tính; RSI/ADX/Stoch không đơn vị; MACD theo nguồn"}),
     (r"^/v1/(ohlcv|data|intraday)\b", _ok(*_VN_PX_SRC),
      {"currency": "VND", "unit": _VN_PX_UNIT, "price_unit_vnd": 1000}),
     (r"^/v1/indicators/", _ok(*_VN_PX_SRC),
@@ -143,7 +183,7 @@ def _rule(path: str, d: dict, src: Optional[str]) -> Dict[str, Any]:
         if re.search(pat, path):
             if cond is None or cond(d, src or ""):
                 return vals
-            return {}                                 # đúng họ nhưng nguồn lạ -> không khẳng định đơn vị
+            # đúng họ nhưng nguồn lạ: thử luật sau (vd indicators theo nguồn), hết luật -> không khẳng định đơn vị
     return {}
 
 
@@ -159,9 +199,16 @@ def stamp(path: str, d: Any) -> Any:
     currency = d["currency"] if d.get("currency") else (rule.get("currency") if "currency" in rule
                                                          else _ccy_from_unit(d))
     unit = d["unit"] if d.get("unit") else rule.get("unit")
+    derived_note = None
+    if asof is None and _FA_ROWS.search(path):
+        asof = _period_asof(d)
+        derived_note = _PERIOD_NOTE if asof else None
     head: Dict[str, Any] = {"source": src, "asof": asof, "currency": currency, "unit": unit}
-    if "price_unit_vnd" in rule:
-        head["price_unit_vnd"] = rule["price_unit_vnd"]
+    for k in ("price_unit_vnd", "money_unit_vnd"):
+        if k in rule:
+            head[k] = rule[k]
+    if derived_note:
+        head["asof_note"] = derived_note
     if asof is None:
         head["asof_note"] = ("danh mục tĩnh, không gắn ngày dữ liệu" if rule.get("catalog")
                              else rule.get("no_asof")

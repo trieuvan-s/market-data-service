@@ -140,6 +140,25 @@ def test_middleware_chi_dong_vao_get_v1_json(monkeypatch):
     assert e.status_code == 422 and "asof" not in e.json()
 
 
+def test_indicators_tcbs_la_dong_con_ban_tu_tinh_la_nghin_dong():
+    t = stamp("/v1/indicators/FPT", {"source": "tcbs", "asof": "2026-11-12", "close": 49550})
+    assert t["price_unit_vnd"] == 1 and t["currency"] == "VND" and "KHÔNG phải nghìn" in t["unit"]
+    m = stamp("/v1/indicators/FPT", {"source": "vndirect", "close": 49.55, "date": "2026-11-12"})
+    assert m["price_unit_vnd"] == 1000
+    assert stamp("/v1/indicators/FPT", {"source": "la", "close": 1})["currency"] is None
+
+
+def test_bctc_tcbs_asof_suy_tu_nam_quy_co_ghi_chu_khong_doan_khi_thieu():
+    y = stamp("/v1/fa/ratios/FPT", {"_source": "tcbs", "result": [{"year": 2024, "quarter": 5}, {"year": 2025, "quarter": 5}]})
+    assert y["source"] == "tcbs" and y["asof"] == "2025-12-31" and "dương lịch" in y["asof_note"]
+    q = stamp("/v1/fa/income/VCB", {"_source": "tcbs", "result": [{"year": 2026, "quarter": 3}, {"year": 2026, "quarter": 2}]})
+    assert q["asof"] == "2026-09-30"
+    n = stamp("/v1/fa/income/XXX", {"_source": "tcbs", "result": []})
+    assert n["asof"] is None and "không suy đoán" in n["asof_note"]
+    keep = stamp("/v1/fa/income/FPT", {"_source": "vndirect", "asof": "2025-12-31", "periods": []})
+    assert keep["asof"] == "2025-12-31" and "asof_note" not in keep
+
+
 def test_batch_gom_nguon_tu__source_cua_cac_khoi_con():
     d = stamp("/v1/fa/ratios", {"requested": 2, "count": 2, "data": {
         "FPT": {"_source": "vndirect", "asof": "2025-12-31"}, "VCB": {"_source": "vndirect", "asof": "2025-09-30"}},

@@ -23,6 +23,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import secrets
 from pathlib import Path
 from typing import Any, Optional
@@ -98,6 +99,18 @@ def _extract(result: Any) -> Any:
 
 class NotAuthenticated(RuntimeError):
     pass
+
+
+class TCBSToolError(RuntimeError):
+    """TCBS trả lỗi upstream DƯỚI DẠNG kết quả tool (`{"raw": "Error calling tool ... HTTP error 400 ..."}`)
+    chứ không phải HTTP status thật. Phải nổi lên thành lỗi, KHÔNG được phục vụ như dữ liệu 200.
+
+    `status` = mã HTTP đọc được trong thông báo (0 nếu không đọc được). TCBS dùng 400 cho mã không có.
+    """
+
+    def __init__(self, message: str, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 # ---------------------------------------------------------------------------
@@ -184,19 +197,25 @@ class TCBSBridge:
             err, self._start_err, self._worker = self._start_err, None, None
             raise err
 
-    @staticmethod
-    def _is_auth_error(result: Any) -> bool:
-        """TCBS trả lỗi upstream 401/403 DƯỚI DẠNG kết quả tool {raw:...} (không phải HTTP status
-        thật). Xác nhận thực nghiệm: token hết hạn/vừa bị rotate-hết-hạn có thể trả 401
-        (HTTPStatusError '401 Unauthorized') HOẶC 403 (HTTPStatusError '403 Forbidden') tuỳ trạng
-        thái — cả hai đều cần refresh, không chỉ 401."""
+    # Khớp CÓ NEO để traceId/mã lỗi tình cờ chứa "401" không bị hiểu thành hết hạn token.
+    _AUTH_RE = re.compile(r"HTTP error (?:401|403)\b|\b(?:Unauthorized|Forbidden)\b")
+    _ERR_RE = re.compile(r"Error calling tool|HTTP error \d{3}")
+    _STATUS_RE = re.compile(r"HTTP error (\d{3})")
+
+    @classmethod
+    def _raw_error(cls, result: Any) -> Optional[str]:
+        """Thông báo lỗi upstream nếu kết quả tool thực chất là lỗi (TCBS gói lỗi vào {raw:...})."""
         if isinstance(result, dict):
             raw = result.get("raw")
-            if isinstance(raw, str) and any(
-                needle in raw for needle in ("401", "403", "Unauthorized", "Forbidden")
-            ):
-                return True
-        return False
+            if isinstance(raw, str) and cls._ERR_RE.search(raw):
+                return raw
+        return None
+
+    @classmethod
+    def _is_auth_error(cls, result: Any) -> bool:
+        """Token hết hạn/bị rotate có thể trả 401 HOẶC 403 tuỳ trạng thái — cả hai đều cần refresh."""
+        raw = cls._raw_error(result)
+        return bool(raw and cls._AUTH_RE.search(raw))
 
     async def _refresh_token(self) -> None:
         """Refresh access_token bằng refresh_token (TCBS có rotation -> lưu token mới)."""
@@ -239,6 +258,11 @@ class TCBSBridge:
                     await self.aclose()
                     continue
                 raise NotAuthenticated("TCBS 401/403 sau khi refresh — chạy lại mds-tcbs-login")
+            # Lỗi upstream khác (vd 400 cho mã không có): nổi lên thành lỗi, đừng phục vụ như dữ liệu.
+            raw = self._raw_error(result)
+            if raw:
+                m = self._STATUS_RE.search(raw)
+                raise TCBSToolError(raw[:300], int(m.group(1)) if m else 0)
             return result
 
     async def list_tools(self) -> list[str]:

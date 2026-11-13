@@ -212,24 +212,57 @@ def test_v2_nguon_khong_co_adapter_la_400_va_schema_sai_la_400():
     svc = _Svc.make()
     with pytest.raises(BadScope, match="vndirect"):
         asyncio.run(svc.balance("FPT", "year", None, "tcbs", "v2"))
-    with pytest.raises(BadScope, match="vnstock"):
-        asyncio.run(svc.overview("FPT", "tcbs", "v2"))
+    with pytest.raises(BadScope, match="tcbs"):
+        asyncio.run(svc.overview("FPT", "vnstock", "v2"))
     with pytest.raises(BadScope, match="schema không hợp lệ"):
         asyncio.run(svc.cashflow("FPT", "year", None, "", "v9"))
 
 
-def test_v2_overview_vnstock_chuan_hoa_thieu_la_null_co_ly_do():
+OV = {"exchange": "HOSE", "shortName": "FPT Corp", "industryIdLevel2": "9500", "industryIdLevel4": "9537",
+      "industry": "Công nghệ Thông tin", "outstandingShare": 1885.7, "companyType": "CT", "ticker": "FPT"}
+
+
+def test_v2_overview_tcbs_chuan_hoa_don_vi_va_thieu_la_null_co_ly_do():
     from market_data.fa_service import normalize_overview_v2
-    raw = {"_source": "vnstock", "symbol": "FPT", "kind": "overview", "_fallback_from": "tcbs:X",
-           "data": [{"symbol": "FPT", "current_price": 50800.0, "market_cap": 9.5e13,
-                     "outstanding_shares": 1885727648, "organ_name": "Công ty Cổ phần FPT", "organ_short_name": None}]}
-    d = normalize_overview_v2(raw)
-    assert d["schema"] == "v2" and d["current_price"] == 50800.0 and d["name"] == "Công ty Cổ phần FPT"
-    assert d["short_name"] is None and "short_name" in d["meta"]["missing_fields"]
-    assert d["exchange"] is None and "reference" in d["meta"]["missing_fields"]["icb_l2"]
-    assert d["_fallback_from"] == "tcbs:X"
-    empty = normalize_overview_v2({"symbol": "XXX", "data": []})
-    assert empty["current_price"] is None and "current_price" in empty["meta"]["missing_fields"]   # không phải 0
+    d = normalize_overview_v2("FPT", OV, {"capitalize": 93438}, {"close": 49550, "asof": "2026-11-12"})
+    assert d["schema"] == "v2" and d["_source"] == "tcbs" and d["currency"] == "VND"
+    assert d["price_unit_vnd"] == 1                       # đồng, KHÔNG phải nghìn như /v1/ohlcv
+    assert d["market_cap"] == 93438 * 1e9 and d["outstanding_shares"] == 1885.7 * 1e6    # tỷ đồng / triệu cp -> đơn vị gốc
+    assert d["current_price"] == 49550 and d["exchange"] == "HOSE" and d["icb_l2"] == "9500"
+    assert d["name"] is None and "name" in d["meta"]["missing_fields"] and "short_name" not in d["meta"]["missing_fields"]
+    assert "reference" in d["meta"]["missing_fields"]["icb_l1"]
+    # ratio/technical lỗi -> null + lý do, không phải 0, và vẫn trả được phần còn lại
+    part = normalize_overview_v2("FPT", OV, RuntimeError("x"), RuntimeError("y"))
+    assert part["current_price"] is None and part["market_cap"] is None and part["exchange"] == "HOSE"
+    assert {"current_price", "market_cap"} <= set(part["meta"]["missing_fields"])
+
+
+def test_v2_overview_goi_tcbs_va_khong_dung_vnstock(monkeypatch):
+    svc = _Svc.make()
+    monkeypatch.setattr(svc, "_vnstock", lambda *a: pytest.fail("vnstock 5 đã tắt, không được gọi"))
+
+    async def tool(name, args, key, ttl=None):
+        return {"tcinvest-getTickerOverview": OV, "tcinvest-getStockRatio": {"capitalize": 93438},
+                "tcinvest-getTechnicalIndicator": {"listTechnicalIndicator": [
+                    {"closePrice": 49550, "dateReport": "2026-11-12"}]}}[name]
+    monkeypatch.setattr(svc, "_tool", tool)
+    d = asyncio.run(svc.overview("fpt", "", "v2"))
+    assert d["symbol"] == "FPT" and d["current_price"] == 49550 and d["asof"] == "2026-11-12"
+
+
+def test_iso_day_tcbs():
+    from market_data.fa_service import _iso_day
+    assert _iso_day("12/11/2026") == "2026-11-12" and _iso_day("2026-11-12T00:00:00.000+07:00") == "2026-11-12"
+    assert _iso_day("quý 3") is None and _iso_day(None) is None
+
+
+def test_tcbs_v1_gan_nhan_source_khong_nham_voi_fallback(monkeypatch):
+    svc = _Svc.make()
+
+    async def ok():
+        return {"result": [{"year": 2025}]}
+    r = asyncio.run(svc._tcbs_or_fallback(ok(), "FPT", "ratio", "year"))
+    assert r["_source"] == "tcbs" and "_fallback_from" not in r
 
 
 # ------------------------------------------------------------------ P1-B: phân ngành + screen theo lô
