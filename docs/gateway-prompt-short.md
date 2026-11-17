@@ -17,8 +17,8 @@ Mọi dữ liệu thị trường lấy qua gateway này, KHÔNG tự gọi VNDi
 | Chuyên ngành & TCBS mở rộng | `/v1/fa/specialized/VCB` (NIM/NPL/CIR/LDR — **chỉ ngân hàng có số**, CAR/CASA null) · `/v1/sector/8300/fa/{income,balance,cashflow,ratios}` (gộp toàn ngành) · `/v1/fa/governance/FPT` (lãnh đạo, cổ đông, công ty con, kiểm toán) · `/v1/fa/insider-dealing/FPT` · `/v1/fa/events/FPT` + `/v1/fa/events/detail/{id}` · `/v1/news/FPT` + `/v1/news/detail/{id}` · `/v1/market/flow/FPT` (ngoại theo mã) · `/v1/market/investor-classify?exchange=HOSE` · `/v1/fa/projection/FPT` (**dự phóng**) · `/v1/fa/recommendations/FPT` · `/v1/fa/peers/FPT` · `/v1/fa/price-range/FPT` · `/v1/rs-rating/FPT` · `/v1/gauge/FPT` · `/v1/fa/company/FPT` · `/v1/fa/asset-structure/FPT` · `/v1/fa/cashflow-analyze/FPT` |
 | Thị trường | `/v1/market/overview?exchange=HOSE` · `/v1/market/{breadth,foreign,flow,index,leaders,heatmap}` (exchange: HOSE/HNX/UPCOM/VN30/HNX30) |
 | Ngành (ICB L2) | `/v1/sector/list` · `/v1/sector/overview` · `/v1/sector/money-flow` · `/v1/sector/8300/{breadth,foreign,flow,index,leaders,heatmap}` |
-| Thế giới | `/v1/world/{snapshot,indices,fx,crypto}` · `/v1/world/quote/AAPL` · `/v1/world/ohlcv/AAPL` · `/v1/world/sec/{lookup,filings,concept,frames}` |
-| Vĩ mô/chính sách | `/v1/policy/{macro,imf,ecb}` · `/v1/policy/us/{debt,treasury-rates,fred/DGS10}` |
+| Thế giới | `/v1/world/markets` (bảng mã + alias, đọc 1 lần) · `/v1/world/{snapshot,indices,fx,crypto}` · `/v1/world/quote/AAPL` · `/v1/world/quotes?symbols=A,B` (≤20 mã) · `/v1/world/ohlcv/AAPL` · `/v1/world/sec/{lookup,filings,concept,frames}` |
+| Vĩ mô/chính sách | `/v1/policy/catalog` (tên chỉ tiêu → mã gốc) · `/v1/policy/{macro,imf,ecb}` · `/v1/policy/us/{debt,treasury-rates,fred/DGS10}` |
 
 ## Quy tắc bắt buộc
 1. **Bẫy 1e9:** có `money_unit_vnd` nghĩa là khoản mục tiền tính theo đơn vị đó — nhóm lấy từ TCBS (BCTC/ratio `?source=tcbs`, `/v1/sector/*/fa/*`, projection, asset-structure, cashflow-analyze) là **tỷ VND** (1e9), còn VNDirect trả **đồng** và tự khai trong `unit`.

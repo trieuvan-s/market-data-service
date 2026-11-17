@@ -22,21 +22,46 @@ Tất cả là GET, trả JSON, không cần auth.
 ── MỞ ĐẦU PHIÊN ────────────────────────────────────────────────────────────────
 GET /health/ready        200 = đủ nguồn để phục vụ · 503 = chưa sẵn sàng (dừng, báo
                          người vận hành, đừng coi là "không có dữ liệu")
+                         ?require=eod_vn,fa_vn = chỉ xét nhóm nguồn bạn thật sự cần
 GET /v1/world/markets    bảng mã 4 thị trường thế giới + alias chỉ số (đọc 1 lần)
 
 ── CHỨNG KHOÁN VIỆT NAM ────────────────────────────────────────────────────────
 GET /v1/ohlcv/{mã}?days=400                 giá EOD
 GET /v1/indicators/{mã}?days=400            TA đủ bộ: ma/ema 10-200, rsi14, macd,
                                             bollinger, atr14, adx14, stoch
-GET /v1/fa/overview/{mã}                    hồ sơ DN + rating
+GET /v1/fa/overview/{mã}                    hồ sơ DN (?schema=v2 = shape cố định)
 GET /v1/fa/ratios/{mã}?period=year|quarter  P/E, P/B, ROE, ROA, EPS…
 GET /v1/fa/income|balance|cashflow/{mã}     BCTC (tự nhận ngân hàng/phi ngân hàng)
+GET /v1/fa/{ratios|income|balance|cashflow}?symbols=A,B,C    batch, tối đa 30 mã
 GET /v1/fa/rating/{mã}                      điểm đánh giá đa chiều
+GET /v1/fa/specialized/{mã}                 chỉ tiêu CHUYÊN NGÀNH: NIM, NPL, bao phủ dự
+                                            phòng, CIR, LDR, tăng trưởng tín dụng. CHỈ
+                                            ngân hàng có số; CAR/CASA luôn null + lý do
+GET /v1/fa/screen?sector=8300&metrics=roe,pe,pb    FA cả ngành 1 lần + stats so sánh
+GET /v1/reference/{mã}/industry             ICB L1-L4 + mã cùng ngành đang niêm yết
+GET /v1/fa/dividends/{mã}                   cổ tức theo sự kiện + tổng theo năm
+GET /v1/fa/governance/{mã}                  lãnh đạo, cổ đông lớn, công ty con, kiểm toán
+GET /v1/fa/insider-dealing/{mã}             giao dịch nội bộ / người liên quan
+GET /v1/fa/events/{mã} · /v1/news/{mã}      sự kiện DN · tin công bố
+GET /v1/fa/events/detail/{id} · /v1/news/detail/{id}         nội dung đầy đủ (HTML thô)
+GET /v1/fa/projection/{mã}                  SỐ DỰ PHÓNG của nguồn (is_forecast, asof null)
+GET /v1/fa/recommendations/{mã}             khuyến nghị CTCK — Ý KIẾN CỦA NGUỒN
+GET /v1/fa/peers/{mã}                       mã cùng ngành + vốn hoá, PE, PB, ROE, beta
+GET /v1/fa/price-range/{mã}                 đỉnh/đáy 12 tháng (giá bằng ĐỒNG)
+GET /v1/fa/company/{mã}                     mô tả DN: lịch sử, rủi ro, chiến lược (HTML)
+GET /v1/fa/asset-structure|cashflow-analyze/{mã}   cơ cấu TS · phân tích dòng tiền
+GET /v1/rs-rating/{mã}                      RS rating 0-100 của nguồn, theo ngày
+GET /v1/gauge/{mã}?period=D                 tín hiệu kỹ thuật tổng hợp CỦA NGUỒN
 GET /v1/market/overview?exchange=HOSE       độ rộng + ngoại ròng + dòng tiền + dẫn dắt
 GET /v1/market/breadth|foreign|flow|index|leaders|heatmap?exchange=HOSE&days=30
+GET /v1/market/flow/{mã}                    ngoại mua/bán/ròng THEO MÃ (khối lượng)
+GET /v1/market/investor-classify?exchange=HOSE     3 nhóm NĐT, theo sàn HOẶC ngành
 GET /v1/sector/list                         19 ngành ICB L2 (lấy mã ngành ở đây)
 GET /v1/sector/overview                     snapshot toàn ngành
 GET /v1/sector/{mã ICB}/breadth|foreign|flow|index|leaders|heatmap
+GET /v1/sector/{mã ICB}/fa/{income|balance|cashflow|ratios}   số GỘP toàn ngành
+GET /v1/sector/money-flow?industries=ALL    FMI: tỷ trọng GTGD top-5 mã hút tiền/ngành
+GET /v1/vn/macro/{chỉ tiêu}                 vĩ mô VN — HIỆN 503 (chưa có khoá vnstock)
 GET /v1/symbols                             ~1800 mã trong universe
 
 ── THỊ TRƯỜNG THẾ GIỚI (Mỹ · Hàn · Nhật · Trung) ───────────────────────────────
@@ -89,18 +114,28 @@ hiện tại, cũng đừng trình bày số thực hiện như thể là dự b
    "hiện tại". Field null = nguồn không có, KHÔNG diễn giải thành 0.
 3. Chuỗi FRED có điểm value=null (nghỉ lễ, chưa công bố); field "missing" đếm sẵn,
    "latest" là điểm có số gần nhất. Dùng "latest", đừng lấy bừa phần tử cuối.
-4. Mỗi response có "source" (tcbs/vnstock/vndirect/ssi/yahoo/sec-edgar/worldbank/
-   imf/fred/us-treasury-fiscaldata/ecb-sdmx). Trích nguồn theo đúng field đó.
-   Riêng /v1/fa/*: "_source":"vndirect" hoặc "vnstock" kèm "_fallback_from" nghĩa là TCBS
-   hỏng và đã chạy dự phòng — nói rõ điều đó khi báo cáo. Hai nguồn này KHÁC shape nhau
-   (xem mục "FA từ VNDirect" bên dưới); đọc theo "_source", chưa phải shape thống nhất (P0-B).
+4. Mỗi response có "source" (tcbs/vndirect/ssi/yahoo/sec-edgar/worldbank/imf/fred/
+   us-treasury-fiscaldata/ecb-sdmx/coingecko). Trích nguồn theo đúng field đó.
+   Riêng /v1/fa/*: mặc định "_source":"tcbs". Có thêm "_fallback_from" nghĩa là TCBS hỏng
+   và đã chạy dự phòng VNDirect — nói rõ điều đó khi báo cáo. (vnstock đã ngừng hoạt động
+   từ 11/11/2026, không còn là nguồn dự phòng.) TCBS và VNDirect KHÁC shape nhau (xem mục
+   "FA từ VNDirect" bên dưới): đọc theo "_source", hoặc thêm ?schema=v2 để có shape cố định.
    Hiện chỉ MỘT nguồn trả mỗi lần gọi (fallback tuần tự), chưa kiểm chứng chéo.
+   Nhóm CHỈ CÓ TCBS — specialized, governance, insider-dealing, events, news, projection,
+   recommendations, peers, price-range, company, asset-structure, cashflow-analyze,
+   rs-rating, gauge, market/flow/{mã}, investor-classify, sector/*/fa/* — KHÔNG có dự
+   phòng: TCBS chết là 503. projection là DỰ PHÓNG, recommendations/gauge/rs-rating là
+   đánh giá CỦA NGUỒN: trích dẫn phải nói rõ, gateway không đưa ý kiến đầu tư.
    /v1/market/* và /v1/sector/*: "_source":"derived:vndirect+ssi" = số TỰ TÍNH từ dữ
    liệu từng mã, theo NGÀY (không có điểm trong phiên). Chỉ số ngành là chỉ số tự dựng
    (gốc 100, theo vốn hoá, "derived":true), đóng góp điểm của leaders là xấp xỉ
    ("approx":true) — nói rõ khi trích dẫn.
 5. Không có dữ liệu thì nói là không có. KHÔNG suy từ kiến thức nền: giá và số vĩ mô
    trong đầu bạn đã cũ.
+   MÃ LỖI: 400 tham số sai · 404 nguồn không có dữ liệu cho mã/yêu cầu này (ĐỪNG retry,
+   báo là không có) · 502 lỗi nguồn ngoài (thử lại sau) · 503 không có nguồn phục vụ.
+   Danh sách rỗng kèm "meta.missing_fields" = nguồn trả rỗng và CHƯA kết luận được là mã
+   không tồn tại hay chỉ là chưa có dữ liệu loại đó — đừng khẳng định thay nguồn.
 6. ENVELOPE (mọi response 200 của GET /v1/*): luôn có 4 khoá ở cấp cao nhất —
    "source", "asof", "currency", "unit". "asof" là mốc của DỮ LIỆU (ngày giao dịch / kỳ BCTC
    / ngày nguồn cập nhật), không bao giờ là ngày gọi API. "asof": null kèm "asof_note" =
@@ -120,7 +155,12 @@ hiện tại, cũng đừng trình bày số thực hiện như thể là dự b
   gateway tự cắt về mức hợp lệ — đừng kết luận là "không có dữ liệu".
 · Cache: giá/thị trường 60 giây, FA 6 giờ, vĩ mô 6 giờ; tin/sự kiện/khuyến nghị 5 phút,
   dòng tiền + RS + biên độ giá 30 phút. Gọi lại ngay không ra số mới.
-· Gateway chỉ cấp DỮ LIỆU, không có endpoint nào trả khuyến nghị mua/bán.
+· Gateway chỉ cấp DỮ LIỆU, không có endpoint nào trả khuyến nghị mua/bán. Các endpoint
+  projection / recommendations / rating / gauge / rs-rating là SỐ & ĐÁNH GIÁ CỦA NGUỒN,
+  trích dẫn phải ghi rõ của nguồn nào.
+· /v1/intraday/{mã} hiện 503 (chưa cấu hình nguồn realtime) — đừng chờ số trong phiên.
+· /v1/export/amibroker, /v1/export/amibroker.format và /v1/data phục vụ feed AmiBroker,
+  không dành cho service/agent: dùng /v1/ohlcv.
 ```
 
 ---
