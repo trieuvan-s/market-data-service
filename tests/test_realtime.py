@@ -34,8 +34,8 @@ def test_dnse_not_configured_raises():
 
 
 def test_configured_flag_true_when_keys_present():
-    rt = _reload_with_env(MDS_REALTIME_PROVIDER="ssi",
-                          MDS_SSI_CONSUMER_ID="x", MDS_SSI_CONSUMER_SECRET="y")
+    _reload_with_env(MDS_REALTIME_PROVIDER="ssi",
+                     MDS_SSI_CONSUMER_ID="x", MDS_SSI_CONSUMER_SECRET="y")
     from market_data.config import settings
     assert settings.realtime_configured() is True
 

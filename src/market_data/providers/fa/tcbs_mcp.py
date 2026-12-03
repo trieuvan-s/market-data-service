@@ -31,12 +31,11 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx2 as httpx  # mcp 2.x dùng httpx2 (fork), không phải httpx
 import requests
-from pydantic import AnyUrl
-
 from mcp import ClientSession
 from mcp.client.auth import AuthorizationCodeResult, OAuthClientProvider, TokenStorage
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
+from pydantic import AnyUrl
 
 from ...config import settings
 

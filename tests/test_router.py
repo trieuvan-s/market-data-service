@@ -27,6 +27,7 @@ def test_realtime_intent_not_configured(monkeypatch):
             monkeypatch.delenv(k, raising=False)
     # đảm bảo provider realtime chưa cấu hình -> RealtimeNotConfigured
     import importlib
+
     import market_data.config as cfg
     importlib.reload(cfg)
     import market_data.realtime as rt

@@ -14,7 +14,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
 from market_data.realtime import RealtimeNotConfigured  # noqa: E402
-from market_data.router import DataRouter                # noqa: E402
+from market_data.router import DataRouter  # noqa: E402
 
 
 def main() -> int:

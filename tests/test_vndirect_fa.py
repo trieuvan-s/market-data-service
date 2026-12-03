@@ -125,8 +125,7 @@ class _Svc:
     @staticmethod
     def make():
         from market_data.fa_service import FAService
-        svc = FAService.__new__(FAService)
-        return svc
+        return FAService.__new__(FAService)
 
 
 async def _tcbs_loi():
@@ -183,6 +182,27 @@ def test_api_entitlement_error_la_503():
     with pytest.raises(HTTPException) as ei:
         asyncio.run(_fa(boom()))
     assert ei.value.status_code == 503 and "Cộng đồng" in ei.value.detail
+
+
+def test_api_loi_gom_nhom_cua_bridge_mcp_la_503_khong_phai_502():
+    """Lỗi kết nối TCBS bị anyio gói thành nhóm (`.exceptions`) -> 503 có nghĩa.
+
+    Nhận diện qua thuộc tính `.exceptions`, KHÔNG dùng `except ExceptionGroup`:
+    ExceptionGroup chỉ là builtin từ Python 3.11, còn repo hỗ trợ 3.10+.
+    """
+    from fastapi import HTTPException
+
+    from market_data.api import _fa
+
+    class _Nhom(Exception):                      # giả ExceptionGroup, chạy được trên cả 3.10
+        exceptions = (ConnectionError("Cloudflare chặn 403"),)
+
+    async def boom():
+        raise _Nhom("unhandled errors in a TaskGroup")
+    with pytest.raises(HTTPException) as ei:
+        asyncio.run(_fa(boom()))
+    assert ei.value.status_code == 503
+    assert "không kết nối được" in ei.value.detail and "ConnectionError" in ei.value.detail
 
 
 # ------------------------------------------------------------------ schema=v2 (P0-B): shape bất biến
@@ -396,7 +416,7 @@ def test_vn_macro_passthrough_nan_thanh_null_va_chi_tieu_la_bi_tu_choi(monkeypat
     import sys
     import types
 
-    import pandas as pd
+    pd = pytest.importorskip("pandas")   # pandas chỉ có khi cài extra fa-vnstock; core không cần
 
     from market_data.providers.fa import vnstock_provider as vns
 

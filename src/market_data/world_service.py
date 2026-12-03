@@ -11,10 +11,9 @@ from typing import Any, Optional
 from . import indicators as ind
 from .config import settings
 from .fa_service import _TTLCache
-from .providers.world import UpstreamError
+from .providers.world import UpstreamError, yahoo
 from .providers.world import macro as mc
 from .providers.world import sec as sec_api
-from .providers.world import yahoo
 
 # ---------------------------------------------------------------------------
 # Registry 4 thị trường mục tiêu: hậu tố mã Yahoo + chỉ số chính + mã quốc gia.
@@ -75,7 +74,7 @@ def resolve(symbol: str, market: str = "") -> str:
     low = s.lower()
     if low in FX_PAIRS:
         return FX_PAIRS[low]
-    for code, m in ([(mk, MARKETS[mk])] if mk else list(MARKETS.items())):
+    for m in ([MARKETS[mk]] if mk else list(MARKETS.values())):
         if low in m["indices"]:
             return m["indices"][low]
     if s.startswith("^") or "." in s or "=" in s or "-" in s:
@@ -101,7 +100,7 @@ class WorldService:
     # ------------------------------------------------------------- giá / TA
     def markets(self) -> dict:
         return {"count": len(MARKETS),
-                "markets": {k: {kk: vv for kk, vv in v.items()} for k, v in MARKETS.items()},
+                "markets": {k: dict(v) for k, v in MARKETS.items()},
                 "fx_aliases": FX_PAIRS,
                 "note": "Gọi /v1/world/ohlcv/{symbol}?market=KR hoặc dùng alias chỉ số "
                         "(sp500, kospi, nikkei225, shanghai, csi300, hangseng...)."}

@@ -10,12 +10,17 @@ ENV PYTHONUNBUFFERED=1 \
     # Token TCBS nằm trong volume /data (bootstrap 1 lần rồi copy vào)
     MDS_TCBS_TOKEN_FILE=/data/tcbs_tokens.json
 
-# vnstock (nguồn phụ) khá nặng (pandas/seaborn) -> bật/tắt qua build arg
+# vnstock (nguồn FA dự phòng cuối) khá nặng (pandas/seaborn) -> bật/tắt qua build arg.
+# PHẢI cài qua index riêng: vnstock 5.x không có trên PyPI, còn bản 4.x trên PyPI đã hết
+# hạn license từ 10/11/2026. Đặt INSTALL_VNSTOCK=0 nếu không cần (FA vẫn chạy qua VNDirect).
 ARG INSTALL_VNSTOCK=1
+ARG VNSTOCK_INDEX=https://vnstocks.com/api/packages
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
-    && if [ "$INSTALL_VNSTOCK" = "1" ]; then pip install --no-cache-dir "vnstock>=4.0"; fi
+    && if [ "$INSTALL_VNSTOCK" = "1" ]; then \
+         pip install --no-cache-dir --extra-index-url "$VNSTOCK_INDEX" "vnstock>=5.0,<6"; \
+       fi
 
 COPY src ./src
 COPY symbols ./symbols

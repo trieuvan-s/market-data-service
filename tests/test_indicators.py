@@ -4,9 +4,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from market_data import indicators as ind      # noqa: E402
-from market_data.models import Bar             # noqa: E402
+from market_data import indicators as ind  # noqa: E402
 from market_data.exporters.amibroker import bars_to_rows  # noqa: E402
+from market_data.models import Bar  # noqa: E402
 
 
 def _bars(closes):

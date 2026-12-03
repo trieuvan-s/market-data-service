@@ -21,7 +21,7 @@ Tài liệu để một **agent phân tích kỹ thuật** lấy dữ liệu t�
 
 Tự nhận Bank/NonBank theo `companyType`. Có cache (TTL mặc định 6h). Chưa đăng nhập TCBS → HTTP 503 (chạy `mds-tcbs-login`). Chi tiết bridge/OAuth: [ARCHITECTURE.md](ARCHITECTURE.md).
 
-**Nguồn phụ vnstock:** thêm `?source=vnstock` vào các endpoint FA để lấy từ vnstock thay TCBS (shape khác, bọc trong `{_source, kind, data}`; bản community giới hạn 4 kỳ). Giá qua vnstock: đặt `MDS_PROVIDERS=vndirect,ssi,vnstock`. vnstock cần cài extra `pip install .[fa-vnstock]` (Python ≤3.13) + đã tự chặn vnai ghi cấu hình.
+**Nguồn phụ vnstock:** thêm `?source=vnstock` vào các endpoint FA để lấy từ vnstock thay TCBS (shape khác, bọc trong `{_source, kind, data}`; bản community giới hạn 4 kỳ). Giá qua vnstock: đặt `MDS_PROVIDERS=vndirect,ssi,vnstock`. vnstock cần cài extra `pip install ".[fa-vnstock]" --extra-index-url https://vnstocks.com/api/packages` (Python ≤3.13; thiếu extra-index thì pip lấy bản 4.x đã hết hạn license) + đã tự chặn vnai ghi cấu hình.
 
 **Auto-fallback FA:** khi TCBS lỗi/hết hạn, endpoint FA **tự chuyển vnstock** (gắn nhãn `_fallback_from`); tắt bằng `MDS_FA_AUTO_FALLBACK=0`. Bridge **tự refresh token** khi access_token hết hạn (8h) — trong suốt với worker.
 

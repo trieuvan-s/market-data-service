@@ -5,22 +5,20 @@ import asyncio
 import io
 import json
 import logging
-from typing import List
+import time
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from starlette.concurrency import run_in_threadpool
 
-import time
-
 from . import indicators as ind
 from .config import settings
 from .envelope import stamp
 from .exporters.amibroker import FORMAT_DEF, bars_to_rows
-from .models import OHLCVResponse
 from .fa_service import get_fa_service
 from .health_service import get_health_service
 from .market_service import BadScope, get_market_service
+from .models import OHLCVResponse
 from .providers.fa.tcbs_mcp import NotAuthenticated, TCBSToolError
 from .realtime import RealtimeNotConfigured, get_realtime_provider
 from .router import DataRouter
@@ -47,14 +45,18 @@ async def _fa(coro):
         raise HTTPException(status_code=502, detail=f"nguồn TCBS trả lỗi: {e}")
     except HTTPException:
         raise
-    except ExceptionGroup as e:
-        # Bridge MCP của TCBS gói lỗi kết nối trong ExceptionGroup (vd Cloudflare chặn) — trả 503
-        # có nghĩa thay vì 502 "unhandled errors in a TaskGroup".
-        leaf = e.exceptions[0] if e.exceptions else e
-        raise HTTPException(status_code=503, detail=(
-            "nguồn TCBS không kết nối được (đang bị chặn/nâng cấp) và endpoint này không có "
-            f"nguồn dự phòng: {type(leaf).__name__}: {str(leaf)[:160]}"))
     except Exception as e:  # noqa: BLE001
+        # Bridge MCP của TCBS gói lỗi kết nối trong ExceptionGroup (vd Cloudflare chặn) — trả 503
+        # có nghĩa thay vì 502 "unhandled errors in a TaskGroup". Nhận diện qua thuộc tính
+        # `.exceptions` thay vì `except ExceptionGroup`: ExceptionGroup chỉ là builtin từ
+        # Python 3.11, trên 3.10 (vẫn hỗ trợ) nó NameError ngay khi except được xét, còn
+        # anyio ở đó dùng backport `exceptiongroup` — cách này đúng cho cả hai.
+        group = getattr(e, "exceptions", None)
+        if group:
+            leaf = group[0]
+            raise HTTPException(status_code=503, detail=(
+                "nguồn TCBS không kết nối được (đang bị chặn/nâng cấp) và endpoint này không có "
+                f"nguồn dự phòng: {type(leaf).__name__}: {str(leaf)[:160]}"))
         if type(e).__name__ == "FinfoError" and "không có" in str(e):
             raise HTTPException(status_code=404, detail=str(e))       # công ước: 404 = không có dữ liệu
         if type(e).__name__ == "EntitlementError":
@@ -562,7 +564,7 @@ def export_amibroker(symbols: str = Query("", description="CSV of tickers; empty
                      days: int = Query(40, ge=1, le=3650)) -> PlainTextResponse:
     """Return an AmiBroker-ready ASCII CSV (Ticker,Date,O,H,L,C,V)."""
     svc = get_service()
-    syms: List[str] = ([s.strip().upper() for s in symbols.split(",") if s.strip()]
+    syms: list[str] = ([s.strip().upper() for s in symbols.split(",") if s.strip()]
                        or svc.symbols())
     data = svc.get_many(syms, days=days)
     buf = io.StringIO()

@@ -25,10 +25,10 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
-from market_data.config import settings          # noqa: E402
+from market_data.config import settings  # noqa: E402
 from market_data.exporters.amibroker import write_csv, write_format  # noqa: E402
 from market_data.market_hours import is_market_open, seconds_until_next_open  # noqa: E402
-from market_data.service import get_service       # noqa: E402
+from market_data.service import get_service  # noqa: E402
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CSV_PATH = os.path.join(settings.export_dir, "amibroker_import.csv")
@@ -100,7 +100,8 @@ def main() -> int:
     if args.limit:
         symbols = symbols[:args.limit]
     if not symbols:
-        log("Không có mã nào để chạy."); return 2
+        log("Không có mã nào để chạy.")
+        return 2
 
     log(f"Ⓐ EOD live daemon khởi động | {len(symbols)} mã | poll={settings.eod_poll_interval}s "
         f"| phiên {settings.eod_morning_open}-{settings.eod_morning_close} & "

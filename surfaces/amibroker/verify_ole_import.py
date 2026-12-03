@@ -19,9 +19,9 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 
-from market_data.config import settings              # noqa: E402
+from market_data.config import settings  # noqa: E402
 from market_data.exporters.amibroker import write_csv, write_format  # noqa: E402
-from market_data.service import get_service           # noqa: E402
+from market_data.service import get_service  # noqa: E402
 
 
 def main() -> int:

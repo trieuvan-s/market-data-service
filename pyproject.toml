@@ -19,10 +19,12 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
-# Nguồn FA phụ (chạy Python <=3.13). Cài riêng: pip install .[fa-vnstock]
-# vnstock gen5 KHÔNG có trên PyPI: thêm --extra-index-url https://vnstocks.com/api/packages
-# (gen4 từ PyPI hết hạn 10/11/2026). Bản đang chạy: 5.2.2.
-fa-vnstock = ["vnstock>=4.0"]
+# Nguồn FA phụ (chạy Python <=3.13). Cài riêng:
+#   pip install ".[fa-vnstock]" --extra-index-url https://vnstocks.com/api/packages
+# vnstock gen5 KHÔNG có trên PyPI nên BẮT BUỘC có extra-index-url. Pin >=5.0 để thiếu
+# extra-index thì pip BÁO LỖI ngay, thay vì âm thầm lấy gen4 trên PyPI (hết hạn 10/11/2026).
+# Bản đang chạy: 5.2.2.
+fa-vnstock = ["vnstock>=5.0,<6"]
 
 [project.scripts]
 mds-fetch = "market_data.cli:main"

@@ -30,6 +30,29 @@ Hướng dẫn cho **người hoặc agent** deploy `market-data-service` lên m
 
 5. **vnstock/vnai tự ghi vào HOME** (`~/.claude/CLAUDE.md`, `AGENTS.md`). Phải đặt `VNSTOCK_DISABLE_GLOBAL_AGENT=1`, `VNSTOCK_DISABLE_AGENT_SETUP=1`, `VNSTOCK_TELEMETRY=off` (Docker đã set sẵn; native nên set ở môi trường).
 
+6. **vnstock 5.x KHÔNG có trên PyPI** — phải cài qua index riêng
+   (`--extra-index-url https://vnstocks.com/api/packages`). `pip install vnstock` trần sẽ
+   lấy bản 4.x từ PyPI, mà bản 4.x **đã hết hạn license từ 10/11/2026** → FA dự phòng
+   không chạy. Xem lệnh đúng ở mục [0.5].
+
+---
+
+## [0.5] Phần mềm cần cài TRƯỚC (checklist)
+
+| Cần | Bắt buộc? | Ghi chú |
+|---|---|---|
+| **Git** | ✅ | Repo private → cần **PAT** (`https://`) hoặc **deploy key** (`ssh://`) |
+| **Python 3.10–3.13** (khuyến nghị **3.12**) | ✅ nếu chạy native | 3.14 fail numpy khi bật vnstock. Windows: dùng bản python.org, KHÔNG Microsoft Store |
+| **Docker + Docker Compose** | ✅ nếu chạy Docker | Thay cho Python — Cách A ở mục [2] |
+| **Tài khoản TCBS (TCInvest)** | ⬜ chỉ khi cần FA/Market | Không có → `/v1/fa/*` tự fallback VNDirect; `/v1/market/*`, `/v1/sector/*` trả 503 |
+| **Trình duyệt** | ⬜ chỉ khi login TCBS | Dùng 1 lần cho `mds-tcbs-login` (mục [1]), có thể làm ở máy khác |
+| **AmiBroker + `pywin32`** | ⬜ chỉ khi feed AmiBroker | Windows only. `pip install pywin32` |
+| `MDS_SEC_USER_AGENT` (email thật) | ⬜ chỉ khi cần `/v1/world/sec/*` | Không phải phần mềm — biến môi trường, xem mục [2]/[3] |
+| `MDS_FRED_API_KEY` | ⬜ chỉ khi cần `/v1/policy/us/fred/*` | Key miễn phí tại fred.stlouisfed.org |
+
+**Không cần** API key cho: giá EOD (VNDirect/SSI), TA (tự tính), FA qua VNDirect finfo,
+giá/chỉ số thế giới (Yahoo), vĩ mô (World Bank/IMF/US Treasury/ECB).
+
 ---
 
 ## [1] Chuẩn bị token TCBS (làm 1 lần, máy nào cũng được)
@@ -68,6 +91,18 @@ curl http://localhost:8000/health                             # kiểm tra: fa.a
 - Đổi nguồn giá: sửa `MDS_PROVIDERS` trong compose (vd `vndirect,ssi,vnstock`).
 - Tắt: `docker compose down`. Log: `docker compose logs -f`.
 
+> ⚠️ **Docker KHÔNG đọc file `.env`.** `docker-compose.yml` khai biến trực tiếp trong khối
+> `environment:`, nên `.env.example` chỉ dùng cho bản native (mục [3]/[4]). Muốn thêm biến
+> (vd `MDS_SEC_USER_AGENT`, `MDS_FRED_API_KEY`, `MDS_HEALTH_CHECK_INTERVAL`) thì **sửa thẳng
+> vào `docker-compose.yml`**, hoặc tự thêm `env_file: .env` vào service rồi tạo `.env`.
+>
+> **vnstock trong Docker:** `Dockerfile` đã cài `vnstock>=5.0,<6` qua index riêng
+> (`ARG VNSTOCK_INDEX`). Không cần vnstock thì build nhẹ hơn nhiều:
+> ```bash
+> docker compose build --build-arg INSTALL_VNSTOCK=0     # FA vẫn chạy qua VNDirect finfo
+> ```
+> vnstock chỉ là **nguồn FA dự phòng cuối** — không có nó service vẫn đủ FA qua VNDirect.
+
 ---
 
 ## [3] Cách B — Windows native (không Docker)
@@ -76,14 +111,23 @@ curl http://localhost:8000/health                             # kiểm tra: fa.a
 git clone https://github.com/trieuvan-s/market-data-service
 cd market-data-service
 py -3.12 -m venv .venv312
-.venv312\Scripts\pip install -r requirements.txt
-.venv312\Scripts\pip install -e ".[fa-vnstock]"          # nếu cần vnstock
+.venv312\Scripts\pip install -e .                        # BẮT BUỘC -e . (không chỉ -r) để có lệnh mds-*
+copy .env.example .env                                   # rồi sửa .env theo máy (tuỳ chọn)
+
+# vnstock (nguồn FA dự phòng cuối, tuỳ chọn) — PHẢI có extra-index, nếu không pip lấy 4.x đã hết hạn
+.venv312\Scripts\pip install -e ".[fa-vnstock]" --extra-index-url https://vnstocks.com/api/packages
 
 # token: đặt vào %USERPROFILE%\.mds\tcbs_tokens.json  (hoặc chạy .venv312\Scripts\mds-tcbs-login.exe)
 
 powershell -ExecutionPolicy Bypass -File surfaces\api\start_daemon.ps1        # chạy nền
 #   log ở logs\daemon.log ; tắt: surfaces\api\stop_daemon.ps1
 ```
+
+- `pip install -e .` đã kéo đủ `requirements.txt` **và** tạo 3 lệnh `mds-fetch`,
+  `mds-indicators`, `mds-tcbs-login` trong `.venv312\Scripts\`. Chỉ chạy
+  `pip install -r requirements.txt` thì **không có** `mds-tcbs-login` → không login TCBS được.
+- Kiểm tra vnstock đúng bản: `.venv312\Scripts\python -c "import vnstock; print(vnstock.__version__)"`
+  → phải là `5.x` (bản đang dùng: 5.2.2). Ra `4.x` là thiếu `--extra-index-url`.
 
 Muốn tự chạy khi đăng nhập Windows: tạo shortcut `start_daemon.ps1` vào `shell:startup`, hoặc đăng ký Task Scheduler "At log on".
 
@@ -94,7 +138,12 @@ Muốn tự chạy khi đăng nhập Windows: tạo shortcut `start_daemon.ps1` 
 ```bash
 git clone https://github.com/trieuvan-s/market-data-service && cd market-data-service
 python3.12 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt && pip install -e ".[fa-vnstock]"
+pip install -e .                                  # BẮT BUỘC -e . để có lệnh mds-*
+cp .env.example .env                              # rồi sửa .env theo máy (tuỳ chọn)
+
+# vnstock (tuỳ chọn) — PHẢI có extra-index, nếu không pip lấy 4.x đã hết hạn license
+pip install -e ".[fa-vnstock]" --extra-index-url https://vnstocks.com/api/packages
+
 mkdir -p ~/.mds && cp /path/tcbs_tokens.json ~/.mds/
 ```
 `/etc/systemd/system/market-data.service`:

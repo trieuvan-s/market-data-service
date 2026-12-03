@@ -15,6 +15,7 @@ _REGISTRY: Dict[str, Provider] = {
 # vnstock (nguồn phụ) — đăng ký nếu gói có mặt, nhưng KHÔNG import vnstock lúc này
 # (import vnstock nặng + in banner ~7s -> để lazy tới lúc thật sự fetch, giữ startup nhanh).
 import importlib.util as _ilu  # noqa: E402
+
 if _ilu.find_spec("vnstock") is not None:
     from .fa.vnstock_provider import VNStockEODProvider  # nhẹ, không import vnstock
     _REGISTRY[VNStockEODProvider.name] = VNStockEODProvider()

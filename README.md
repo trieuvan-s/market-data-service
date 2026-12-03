@@ -64,10 +64,20 @@ docs/                       # ARCHITECTURE, DEPLOYMENT, technical-agent
 
 ## Chạy nhanh (local)
 
-**Yêu cầu:** Python **3.10–3.13** (KHÔNG 3.14 — vnstock/numpy chưa hỗ trợ). Cài:
+**Cần có trước:** **Git** (repo private → PAT/deploy key) · **Python 3.10–3.13**, khuyến
+nghị **3.12** (KHÔNG 3.14 — vnstock/numpy chưa hỗ trợ) *hoặc* **Docker**. Tuỳ chọn: tài
+khoản **TCBS** (bật FA sâu + `/v1/market/*`), **AmiBroker + pywin32** (feed EOD). Giá EOD,
+TA, FA qua VNDirect và dữ liệu thế giới **không cần key**. Checklist đầy đủ:
+[DEPLOYMENT.md §0.5](docs/DEPLOYMENT.md).
+
 ```bash
-python -m pip install -r requirements.txt          # core
-python -m pip install -e ".[fa-vnstock]"           # + vnstock (dự phòng), Python <=3.13
+python -m pip install -e .                         # core + 3 lệnh mds-* (cần -e . , không chỉ -r)
+cp .env.example .env                               # rồi sửa theo máy (tuỳ chọn)
+
+# + vnstock 5.x (nguồn FA dự phòng cuối, tuỳ chọn, Python <=3.13)
+# PHẢI có --extra-index-url: thiếu thì pip lấy vnstock 4.x trên PyPI — bản 4.x ĐÃ HẾT HẠN
+# license từ 10/11/2026 nên không dùng được nữa.
+python -m pip install -e ".[fa-vnstock]" --extra-index-url https://vnstocks.com/api/packages
 ```
 
 **Đăng nhập TCBS một lần** (để bật FA — mở trình duyệt bất kỳ, dán URL callback):
@@ -225,9 +235,10 @@ Xem đầy đủ trong [.env.example](.env.example).
    lệnh đã ghi sẵn file `logs/tcbs_login_url.url` để bấm đúp.
 3. **Refresh token rotation theo LƯỢT DÙNG (đã kiểm chứng thực nghiệm), không theo lần đăng nhập.** Đăng nhập độc lập ở thiết bị khác (cùng tài khoản) **không** giết session hiện tại — mỗi lần login tạo 1 chuỗi rotation riêng. Rủi ro thật là **share CHUNG 1 file token cho nhiều instance đang chạy** (ai refresh trước làm giá trị cũ chết). → **Mỗi instance bootstrap token riêng**, không share file giữa các máy đang chạy song song. Access token 8h, bridge tự refresh (bắt cả lỗi 401/403). Chi tiết: [DEPLOYMENT.md §0.2](docs/DEPLOYMENT.md).
 4. **vnstock/vnai** tự ghi `~/.claude/CLAUDE.md` + `AGENTS.md`. Các biến `VNSTOCK_DISABLE_*` đã chặn (Docker set sẵn). Khuyến nghị chạy vnstock trong Docker để cô lập khỏi HOME.
-4. **Đơn vị giá AmiBroker:** VNDirect trả **nghìn đồng** (74.0). Nếu DB lưu `74000` → dùng `--multiplier 1000`. **Backup DB trước lần import đầu.**
-5. **Python ≤3.13** cho vnstock (3.14 fail numpy). Core chạy 3.10+.
-6. **Repo private** → clone máy khác cần PAT/deploy key.
+5. **Cài vnstock PHẢI kèm `--extra-index-url https://vnstocks.com/api/packages`** — gen5 không có trên PyPI, còn gen4 trên PyPI **đã hết hạn license từ 10/11/2026**. Extra đã pin `>=5.0,<6` nên thiếu index là pip báo lỗi ngay (không âm thầm lấy bản cũ).
+6. **Đơn vị giá AmiBroker:** VNDirect trả **nghìn đồng** (74.0). Nếu DB lưu `74000` → dùng `--multiplier 1000`. **Backup DB trước lần import đầu.**
+7. **Python ≤3.13** cho vnstock (3.14 fail numpy). Core chạy 3.10+.
+8. **Repo private** → clone máy khác cần PAT/deploy key.
 
 Chi tiết deploy từng bước + xử lý sự cố: **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
@@ -280,7 +291,7 @@ python surfaces/amibroker/verify_ole_import.py --db "E:\Fireant_Database\AmiBrok
 
 ## Test
 ```bash
-pytest -q                 # 23 unit test offline
+pytest -q                 # 191 unit test offline (một số tự skip nếu thiếu pandas/pywin32)
 MDS_LIVE=1 pytest -q      # + smoke test gọi API thật
 ```
 
