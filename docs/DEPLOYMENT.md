@@ -129,7 +129,62 @@ powershell -ExecutionPolicy Bypass -File surfaces\api\start_daemon.ps1        # 
 - Kiểm tra vnstock đúng bản: `.venv312\Scripts\python -c "import vnstock; print(vnstock.__version__)"`
   → phải là `5.x` (bản đang dùng: 5.2.2). Ra `4.x` là thiếu `--extra-index-url`.
 
-Muốn tự chạy khi đăng nhập Windows: tạo shortcut `start_daemon.ps1` vào `shell:startup`, hoặc đăng ký Task Scheduler "At log on".
+### [3.1] Tự chạy + tự hồi phục bằng Task Scheduler (khuyến nghị cho bản native)
+
+`start_daemon.ps1` chỉ bật service một lần — tắt máy hay tiến trình chết là hết. Muốn
+"bật là chạy mãi" thì đăng ký **task `market-data-api`** gọi `watchdog.ps1`: mỗi 5 phút nó
+tự kiểm tra và **bật lại gateway** nếu cổng không ai nghe hoặc `/health/live` treo 3 lần
+liên tiếp, đồng thời ghi trạng thái nguồn ra `logs\gateway_status.json`.
+
+Chạy **một lần** trong PowerShell, **tại thư mục repo** (không cần quyền admin — task chạy
+dưới user đang đăng nhập):
+
+```powershell
+$Repo = (Get-Location).Path.TrimEnd('\')
+$act = New-ScheduledTaskAction -Execute "wscript.exe" `
+        -Argument "//B //Nologo `"$Repo\surfaces\api\run_hidden.vbs`" `"$Repo\surfaces\api\watchdog.ps1`"" `
+        -WorkingDirectory $Repo
+$t1  = New-ScheduledTaskTrigger -AtLogOn
+$t2  = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 5)
+$set = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
+        -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+Register-ScheduledTask -TaskName "market-data-api" -Action $act -Trigger $t1,$t2 -Settings $set `
+        -Description "market-data-service API :8000 (127.0.0.1)" -Force
+```
+
+Kiểm tra:
+```powershell
+Start-ScheduledTask market-data-api        # chạy ngay, không đợi 5 phút
+Get-ScheduledTaskInfo market-data-api      # LastTaskResult = 0 là OK
+curl http://127.0.0.1:8000/health/live
+Get-Content logs\watchdog.log -Tail 20     # chỉ ghi khi trạng thái ĐỔI hoặc có restart
+Get-Content logs\gateway_status.json       # ready / nguồn đang fail / có EOD daemon không
+```
+
+**Vì sao qua `run_hidden.vbs` mà không gọi thẳng `powershell.exe`:** `powershell.exe
+-WindowStyle Hidden` vẫn chớp console một thoáng mỗi 5 phút trước khi tự ẩn — rất phiền khi
+đang làm việc. `wscript.exe` không có console nên mở PowerShell với cửa sổ ẩn ngay từ đầu,
+và wrapper trả về đúng exit code để Task Scheduler biết thành/bại.
+
+**TẮT HẲN gateway** phải tắt task trước, không thì watchdog bật lại trong ≤ 5 phút:
+```powershell
+Disable-ScheduledTask market-data-api
+powershell -ExecutionPolicy Bypass -File surfaces\api\stop_daemon.ps1
+# bật lại: Enable-ScheduledTask market-data-api
+# bỏ hẳn:  Unregister-ScheduledTask market-data-api -Confirm:$false
+```
+
+| Tham số `watchdog.ps1` | Mặc định | Ý nghĩa |
+|---|---|---|
+| `-Port` / `-BindHost` | `8000` / `127.0.0.1` | Cổng và địa chỉ cần giám sát (khớp `start_daemon.ps1`) |
+| `-MaxLiveFails` | `3` | Số lần `/health/live` không trả lời liên tiếp thì coi là treo → kill + bật lại |
+| `-WatchEod` | **tắt** | Giám sát luôn Ⓐ EOD live daemon. Mặc định tắt vì AmiX cấp EOD cho AmiBroker; gateway vẫn phục vụ EOD qua API |
+
+> Muốn watchdog giám sát cả EOD daemon thì thêm `-WatchEod` vào cuối `-Argument` ở trên
+> (sau đường dẫn `watchdog.ps1`), rồi đăng ký lại task.
+>
+> Chỉ muốn **bật lúc đăng nhập, không tự hồi phục**: tạo shortcut `start_daemon.ps1` vào
+> `shell:startup` là đủ — nhưng mất phần tự bật lại khi tiến trình chết.
 
 ---
 
@@ -198,6 +253,8 @@ python surfaces\amibroker\verify_ole_import.py --db "E:\Fireant_Database\AmiBrok
 | Việc | Cách |
 |---|---|
 | Xem log | Docker: `docker compose logs -f` · Windows: `logs\daemon.log` · Linux: `journalctl -u market-data -f` |
+| Watchdog (Windows, task `market-data-api`) — xem trạng thái | `Get-ScheduledTaskInfo market-data-api` · `logs\watchdog.log` (chỉ ghi khi trạng thái ĐỔI) · `logs\gateway_status.json`. Đăng ký/tắt: mục **[3.1]** |
+| Tắt hẳn gateway trên Windows | `Disable-ScheduledTask market-data-api` **rồi** `stop_daemon.ps1` — bỏ bước đầu thì watchdog bật lại trong ≤ 5 phút |
 | Token hết hạn 8h | **Tự refresh**, không cần làm gì |
 | `fa.authenticated=false` hoặc FA trả `{raw:401}` sau refresh | refresh_token đã chết → chạy lại `mds-tcbs-login`, thay token file, restart |
 | Đổi nguồn giá | sửa `MDS_PROVIDERS` rồi restart |

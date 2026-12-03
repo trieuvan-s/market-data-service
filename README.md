@@ -103,6 +103,11 @@ docker compose up -d --build     # tự chạy lại sau reboot
 docker compose down
 ```
 
+> **Tự chạy lúc đăng nhập + tự hồi phục khi chết:** đăng ký task `market-data-api` chạy
+> `surfaces\api\watchdog.ps1` mỗi 5 phút (qua `run_hidden.vbs` để không chớp cửa sổ). Lệnh
+> `Register-ScheduledTask` đầy đủ + cách tắt hẳn: **[DEPLOYMENT.md §3.1](docs/DEPLOYMENT.md)**.
+> Lưu ý: còn task thì `stop_daemon.ps1` chỉ tắt được ≤ 5 phút, watchdog sẽ bật lại.
+
 ---
 
 ## Endpoints
